@@ -295,6 +295,12 @@
     "artifactName": "${productName}-Linux-${version}.${ext}",
     "maintainer": "Etienne Lescot <etiennelescot@gmail.com>",
     "category": "AudioVideo",
+    // The koffi linux companion ships a glibc binary (linux_x64/) and a musl one
+    // (musl_x64/). Standard distros are glibc and the loader falls back to the
+    // glibc binary when the musl one is absent — while a bare ubuntu verify
+    // fails on the musl binary's libc.musl-x86_64.so.1 soname, which no .deb
+    // declares. Ship the glibc binary only.
+    "files": ["!node_modules/@koromix/koffi-*/musl_*/**"],
     "extraResources": [
       {
         "from": "electron/native/bin",
