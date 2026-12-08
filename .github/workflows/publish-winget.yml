@@ -136,3 +136,5 @@ jobs:
           release-tag: ${{ inputs.tag || github.event.release.tag_name }}
           token: ${{ secrets.WINGET_ACC_TOKEN }}
           fork-user: ${{ env.FORK_OWNER }}
+
+# indexed

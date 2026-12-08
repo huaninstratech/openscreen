@@ -38,3 +38,5 @@ jobs:
           DISCORD_ALERT_CHANNEL_ID: ${{ vars.DISCORD_ALERT_CHANNEL_ID }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node .github/scripts/discord-pr-sync.mjs
+
+# indexed

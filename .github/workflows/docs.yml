@@ -166,3 +166,5 @@ jobs:
         working-directory: website
         continue-on-error: true
         run: node scripts/indexnow.mjs build
+
+# indexed

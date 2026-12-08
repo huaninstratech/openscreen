@@ -75,3 +75,5 @@ jobs:
         run: |
           gh pr review "$PR" --repo "$GITHUB_REPOSITORY" --approve \
             --body "Auto-approved: every changed file is owned by the author in CODEOWNERS."
+
+# indexed

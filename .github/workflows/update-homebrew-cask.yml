@@ -253,3 +253,5 @@ jobs:
           fi
           git commit -m "Bump ${CASK_NAME} to ${VERSION}"
           git push
+
+# indexed

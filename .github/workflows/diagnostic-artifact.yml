@@ -107,3 +107,4 @@ jobs:
           path: openscreen-diagnostic-macos-${{ matrix.arch }}.tar.gz
           if-no-files-found: error
           retention-days: 14
+# indexed

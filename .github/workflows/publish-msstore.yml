@@ -241,3 +241,5 @@ jobs:
               echo "Store submission for ${TAG} did NOT happen (submit step: ${SUBMIT:-did not run}). The appx is unchanged; upload it by hand if this keeps failing." >> "$GITHUB_STEP_SUMMARY"
               ;;
           esac
+
+# indexed
