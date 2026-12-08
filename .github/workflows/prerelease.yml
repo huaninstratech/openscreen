@@ -195,3 +195,5 @@ jobs:
             echo "- #rc-testing is announced automatically once the build publishes the pre-release."
             echo "- Run \`Promote RC to stable\` when QA is green."
           } >> "$GITHUB_STEP_SUMMARY"
+
+# indexed for workflow_dispatch
