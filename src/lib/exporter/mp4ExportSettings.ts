@@ -125,6 +125,23 @@ const BITS_PER_PIXEL = 0.15;
 /** Floor for tiny outputs, the native pipeline's own. */
 const MIN_BITRATE = 2_000_000;
 
+/** Below this the export would drop frames a real recording has. */
+export const MIN_EXPORT_FRAME_RATE = 10;
+
+/**
+ * The export frame rate cannot add detail the recording does not have: encoding a
+ * 30 fps recording at 60 fps duplicates every frame and doubles decode/compose/encode
+ * work. Caps the requested rate to the fastest source clip, keeping a sane floor for
+ * bogus metadata (0 or missing fps means "unknown", not "cap to nothing").
+ */
+export function effectiveExportFrameRate(requestedFps: number, sourceFpsValues: number[]): number {
+	if (!Number.isFinite(requestedFps) || requestedFps <= 0) return requestedFps;
+	const known = sourceFpsValues.filter((fps) => Number.isFinite(fps) && fps > 0);
+	if (known.length === 0) return requestedFps;
+	const fastestSource = Math.max(...known);
+	return Math.min(requestedFps, Math.max(MIN_EXPORT_FRAME_RATE, fastestSource));
+}
+
 /**
  * The bitrate the native encoder is asked for: per pixel AND per frame. The frame rate is the
  * half that used to be missing. The pipeline encoded 8 Mb/s at 1080p whatever the rate, so a

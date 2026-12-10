@@ -67,6 +67,8 @@
 		"blurTypeMosaic": "Mozaïek",
 		"colorWheel": "Kleurenwiel",
 		"textColor": "Tekstkleur",
+		"textOutline": "Text outline",
+		"textOutlineColor": "Outline color",
 		"title": "Annotatie-instellingen",
 		"blurType": "Type blur",
 		"typeBlur": "Blur",

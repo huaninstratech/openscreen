@@ -68,6 +68,9 @@ pub struct TextSpec {
     pub valign: String,
     /// Taille de la boîte en px de sortie — la mise en page en dépend (retours à la ligne).
     pub box_px: [u32; 2],
+    /// Épaisseur du contour des glyphes en px (0 = pas de contour) et sa couleur RGBA.
+    pub stroke_px: f32,
+    pub stroke_color: [f32; 4],
 }
 
 impl TextSpec {
@@ -95,6 +98,10 @@ impl TextSpec {
         mix(self.valign.as_bytes());
         mix(&self.box_px[0].to_le_bytes());
         mix(&self.box_px[1].to_le_bytes());
+        mix(&self.stroke_px.to_bits().to_le_bytes());
+        for c in self.stroke_color {
+            mix(&c.to_bits().to_le_bytes());
+        }
         h
     }
 }
@@ -353,6 +360,25 @@ impl TextRasterizer {
                 &bg_brush,
             );
         }
+        // Contour : les glyphes redessinés sur un cercle de rayon `stroke_px`, dans la
+        // couleur du contour, AVANT le remplissage qui recouvre la moitié intérieure.
+        if spec.stroke_px > 0.0 {
+            let stroke = D2D1_COLOR_F {
+                r: spec.stroke_color[0],
+                g: spec.stroke_color[1],
+                b: spec.stroke_color[2],
+                a: spec.stroke_color[3],
+            };
+            let stroke_brush = rt.CreateSolidColorBrush(&stroke, None)?;
+            for (dx, dy) in crate::text_outline::outline_offsets(spec.stroke_px) {
+                rt.DrawTextLayout(
+                    D2D_POINT_2F { x: pad_x + dx, y: anchor_pad + dy },
+                    &layout,
+                    &stroke_brush,
+                    D2D1_DRAW_TEXT_OPTIONS_NONE,
+                );
+            }
+        }
         rt.DrawTextLayout(
             D2D_POINT_2F { x: pad_x, y: anchor_pad },
             &layout,
@@ -386,6 +412,8 @@ mod tests {
             align: "center".into(),
             valign: "center".into(),
             box_px: [400, 120],
+            stroke_px: 0.0,
+            stroke_color: [0.0, 0.0, 0.0, 1.0],
         }
     }
 

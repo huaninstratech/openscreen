@@ -60,6 +60,9 @@ pub struct TextSpec {
     pub valign: String,
     /// Taille de la boîte en px de sortie — la mise en page en dépend (retours à la ligne).
     pub box_px: [u32; 2],
+    /// Épaisseur du contour des glyphes en px (0 = pas de contour) et sa couleur RGBA.
+    pub stroke_px: f32,
+    pub stroke_color: [f32; 4],
 }
 
 impl TextSpec {
@@ -91,6 +94,10 @@ impl TextSpec {
         mix(self.valign.as_bytes());
         mix(&self.box_px[0].to_le_bytes());
         mix(&self.box_px[1].to_le_bytes());
+        mix(&self.stroke_px.to_bits().to_le_bytes());
+        for c in self.stroke_color {
+            mix(&c.to_bits().to_le_bytes());
+        }
         h
     }
 }
@@ -142,6 +149,10 @@ const K_CT_PARAGRAPH_STYLE_SPECIFIER_ALIGNMENT: u32 = 0;
 /// `CTFontSymbolicTraits` : italique / gras.
 const K_CT_FONT_TRAIT_ITALIC: u32 = 1 << 0;
 const K_CT_FONT_TRAIT_BOLD: u32 = 1 << 1;
+/// `CGLineJoin::kCGLineJoinRound`.
+const K_CG_LINE_JOIN_ROUND: i32 = 1;
+/// `CGTextDrawingMode::kCGTextFillStroke`.
+const K_CG_TEXT_FILL_STROKE: i32 = 2;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -210,6 +221,14 @@ extern "C" {
     ) -> CFTypeRef;
     fn CGContextRelease(ctx: CFTypeRef);
     fn CGContextSetRGBFillColor(ctx: CFTypeRef, r: CGFloat, g: CGFloat, b: CGFloat, a: CGFloat);
+    fn CGContextSetFillColorWithColor(ctx: CFTypeRef, color: CFTypeRef);
+    fn CGContextSetStrokeColorWithColor(ctx: CFTypeRef, color: CFTypeRef);
+    fn CGContextSetLineWidth(ctx: CFTypeRef, width: CGFloat);
+    fn CGContextSetLineJoin(ctx: CFTypeRef, join: i32);
+    fn CGContextSetTextDrawingMode(ctx: CFTypeRef, mode: i32);
+    fn CGContextSaveGState(ctx: CFTypeRef);
+    fn CGContextRestoreGState(ctx: CFTypeRef);
+    fn CGContextTranslateCTM(ctx: CFTypeRef, tx: CGFloat, ty: CGFloat);
     fn CGContextAddPath(ctx: CFTypeRef, path: CFTypeRef);
     fn CGContextFillPath(ctx: CFTypeRef);
     fn CGPathCreateWithRect(rect: CGRect, transform: *const c_void) -> CFTypeRef;
@@ -794,6 +813,28 @@ impl TextRasterizer {
         ))
         .ok_or_else(|| anyhow!("CTFramesetterCreateFrame NULL"))?;
 
+        // Contour : CoreText dessine le texte avec le mode « fill + stroke » du contexte
+        // graphique, en prenant la couleur du contour pour le trait et l'attribut de
+        // couleur pour le remplissage. Le trait est centré et le remplissage recouvre sa
+        // moitié intérieure, comme sur les autres backends.
+        if spec.stroke_px > 0.0 {
+            let stroke_components: [CGFloat; 4] = [
+                spec.stroke_color[0] as CGFloat,
+                spec.stroke_color[1] as CGFloat,
+                spec.stroke_color[2] as CGFloat,
+                spec.stroke_color[3] as CGFloat,
+            ];
+            if let Some(stroke) = CFOwned::new(CGColorCreate(space, stroke_components.as_ptr())) {
+                CGContextSaveGState(ctx);
+                CGContextSetLineWidth(ctx, spec.stroke_px as CGFloat);
+                CGContextSetLineJoin(ctx, K_CG_LINE_JOIN_ROUND);
+                CGContextSetStrokeColorWithColor(ctx, stroke.get());
+                CGContextSetTextDrawingMode(ctx, K_CG_TEXT_FILL_STROKE);
+                CTFrameDraw(frame.get(), ctx);
+                CGContextRestoreGState(ctx);
+            }
+        }
+
         CTFrameDraw(frame.get(), ctx);
         Ok(())
     }
@@ -816,6 +857,8 @@ mod tests {
             align: "center".into(),
             valign: "center".into(),
             box_px: [256, 256],
+            stroke_px: 0.0,
+            stroke_color: [0.0, 0.0, 0.0, 1.0],
         }
     }
 

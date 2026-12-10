@@ -188,6 +188,7 @@
 		"quality": "畫質",
 		"qualityMatchRecording": "與錄製內容相符",
 		"frameRate": "幀率",
+		"fpsCappedToSource": "Capped to {{fps}} FPS (source)",
 		"size": "尺寸",
 		"loopGif": "循環播放 GIF",
 		"loopOn": "循環開啟",

@@ -35,7 +35,11 @@ import {
 } from "@/lib/exporter";
 import { exportIsSilent, removeAudioStream } from "@/lib/exporter/audioExport";
 import { gifPresetDims, gifSizeChoices } from "@/lib/exporter/gifSize";
-import { calculateMp4ExportSettings, wouldUpscale } from "@/lib/exporter/mp4ExportSettings";
+import {
+	calculateMp4ExportSettings,
+	effectiveExportFrameRate,
+	wouldUpscale,
+} from "@/lib/exporter/mp4ExportSettings";
 import { outputFrameCount } from "@/lib/exporter/outputFrameCount";
 import {
 	cancelExportNative,
@@ -262,6 +266,11 @@ export function ExportDialog({ open, onClose, document }: ExportDialogProps) {
 				})
 			: null;
 
+	// The rate actually encoded: capped to the fastest source clip (see the helper).
+	// Shown next to the selector so picking 60 on a 30 fps recording isn't a silent no-op.
+	const sourceFpsValues = (document?.assets ?? []).map((asset) => asset.video?.fps ?? 0);
+	const effectiveFps = effectiveExportFrameRate(fps, sourceFpsValues);
+
 	// GIF is 8-bit indexed and grows fast with area, so the size preset caps the output
 	// height. It starts from the "Source" size, never from the quality tier: that control is
 	// MP4-only and hidden while GIF is picked, yet the tier an MP4 choice left behind used to
@@ -384,7 +393,15 @@ export function ExportDialog({ open, onClose, document }: ExportDialogProps) {
 			// Render the real timeline when there are clips; else fall back to the fixture.
 			const clips = buildNativeClipList(document);
 			// GIF runs at its own frame rate, so the progress total has to use it.
-			const outFps = format === "gif" ? gifFrameRate : fps;
+			// MP4 is capped to the source's rate: 60 fps from a 30 fps recording only
+			// duplicates frames and doubles the work.
+			const outFps =
+				format === "gif"
+					? gifFrameRate
+					: effectiveExportFrameRate(
+							fps,
+							document.assets.map((asset) => asset.video?.fps ?? 0),
+						);
 			// Total frames the encoder will produce, known upfront from the timeline — the
 			// native side only reports frames AFTER composing one (onNativeExportProgress),
 			// it doesn't know or send a total, so this is computed here to turn that raw
@@ -443,7 +460,7 @@ export function ExportDialog({ open, onClose, document }: ExportDialogProps) {
 								{
 									width: outDims?.width,
 									height: outDims?.height,
-									fps,
+									fps: outFps,
 									// H.264 only. The native pipeline still encodes H.265, but nothing
 									// offers it: it is software-only on Linux, slower than software on the
 									// measured Macs, and the files half the players cannot open.
@@ -624,6 +641,11 @@ export function ExportDialog({ open, onClose, document }: ExportDialogProps) {
 									</button>
 								))}
 							</div>
+							{effectiveFps < fps ? (
+								<div style={{ marginTop: 6, fontSize: 11, color: "var(--muted)" }}>
+									{t("exportDialog.fpsCappedToSource", { fps: String(effectiveFps) })}
+								</div>
+							) : null}
 						</div>
 					</section>
 				) : (

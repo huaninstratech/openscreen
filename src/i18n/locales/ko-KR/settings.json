@@ -67,6 +67,8 @@
 		"blurTypeMosaic": "모자이크",
 		"colorWheel": "색상 휠",
 		"textColor": "텍스트 색상",
+		"textOutline": "Text outline",
+		"textOutlineColor": "Outline color",
 		"title": "주석 설정",
 		"blurType": "블러 종류",
 		"typeBlur": "블러",

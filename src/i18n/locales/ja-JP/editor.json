@@ -188,6 +188,7 @@
 		"quality": "画質",
 		"qualityMatchRecording": "録画と同じ",
 		"frameRate": "フレームレート",
+		"fpsCappedToSource": "Capped to {{fps}} FPS (source)",
 		"size": "サイズ",
 		"loopGif": "GIFをループ",
 		"loopOn": "ループ オン",

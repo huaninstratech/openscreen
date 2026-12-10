@@ -67,6 +67,8 @@
 		"blurTypeMosaic": "馬賽克",
 		"colorWheel": "色輪",
 		"textColor": "文字顏色",
+		"textOutline": "Text outline",
+		"textOutlineColor": "Outline color",
 		"title": "標註設定",
 		"blurType": "模糊類型",
 		"typeBlur": "模糊",

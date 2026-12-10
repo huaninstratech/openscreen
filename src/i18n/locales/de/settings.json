@@ -67,6 +67,8 @@
 		"blurTypeMosaic": "Mosaik",
 		"colorWheel": "Farbrad",
 		"textColor": "Textfarbe",
+		"textOutline": "Text outline",
+		"textOutlineColor": "Outline color",
 		"title": "Anmerkungs-Einstellungen",
 		"blurType": "Weichzeichner-Typ",
 		"typeBlur": "Weichzeichner",

@@ -2,8 +2,26 @@ import { describe, expect, it } from "vitest";
 import {
 	calculateEffectiveSourceDimensions,
 	calculateMp4ExportSettings,
+	effectiveExportFrameRate,
 	wouldUpscale,
 } from "./mp4ExportSettings";
+
+describe("effectiveExportFrameRate", () => {
+	it("caps the requested rate at the fastest source clip", () => {
+		expect(effectiveExportFrameRate(60, [30])).toBe(30);
+		expect(effectiveExportFrameRate(60, [24, 30])).toBe(30);
+		expect(effectiveExportFrameRate(30, [60])).toBe(30);
+	});
+
+	it("ignores unknown source rates", () => {
+		expect(effectiveExportFrameRate(60, [0, Number.NaN])).toBe(60);
+		expect(effectiveExportFrameRate(60, [0, 29.97])).toBe(29.97);
+	});
+
+	it("keeps a floor for bogus metadata", () => {
+		expect(effectiveExportFrameRate(60, [1])).toBe(10);
+	});
+});
 
 describe("calculateMp4ExportSettings", () => {
 	it("keeps 1080p explicit even when it upscales short native captures", () => {

@@ -188,6 +188,7 @@
 		"quality": "Chất lượng",
 		"qualityMatchRecording": "Khớp với bản ghi",
 		"frameRate": "Tốc độ khung hình",
+		"fpsCappedToSource": "Capped to {{fps}} FPS (source)",
 		"size": "Kích thước",
 		"loopGif": "Lặp GIF",
 		"loopOn": "Lặp bật",

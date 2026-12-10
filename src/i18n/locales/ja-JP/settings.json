@@ -67,6 +67,8 @@
 		"blurTypeMosaic": "モザイク",
 		"colorWheel": "カラーホイール",
 		"textColor": "文字色",
+		"textOutline": "Text outline",
+		"textOutlineColor": "Outline color",
 		"title": "注釈設定",
 		"blurType": "ぼかしの種類",
 		"typeBlur": "ぼかし",

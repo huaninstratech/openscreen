@@ -188,6 +188,7 @@
 		"quality": "الجودة",
 		"qualityMatchRecording": "مطابقة التسجيل",
 		"frameRate": "معدل الإطارات",
+		"fpsCappedToSource": "Capped to {{fps}} FPS (source)",
 		"size": "الحجم",
 		"loopGif": "تكرار GIF",
 		"loopOn": "التكرار مفعّل",

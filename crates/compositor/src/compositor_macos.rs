@@ -2111,6 +2111,13 @@ impl Compositor {
                         // annotations ne changent pas d'un pixel.
                         valign: text.vertical_align.clone().unwrap_or_default(),
                         box_px: [quad_px[0].round() as u32, quad_px[1].round() as u32],
+                        // Même produit que la taille de police : fraction de la
+                        // hauteur d'ancrage → pixels de sortie.
+                        stroke_px: text.stroke_width_rel * (anchor[3] * rh),
+                        stroke_color: parse_hex(
+                            text.stroke_color.as_deref().unwrap_or("#000000"),
+                        )
+                        .unwrap_or([0.0, 0.0, 0.0, 1.0]),
                     };
                     let key = spec.cache_key();
                     let cached = {

@@ -1263,6 +1263,47 @@ function SelectionPane({ tl, onClose }: { tl: TimelineApi; onClose: () => void }
 						: null}
 					{region.type === "text"
 						? paneStack(
+								ts("annotation.textOutline"),
+								<div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+									{/* 0 = pas de contour ; même unité que la taille de police (px à
+									    1080p), donc l'épaisseur garde sa proportion aux glyphes. */}
+									<SliderCell
+										label={ts("annotation.textOutline")}
+										value={region.style?.textStrokeWidth ?? 0}
+										min={0}
+										max={8}
+										step={0.5}
+										decimals={1}
+										suffix="px"
+										defaultValue={0}
+										onChange={(next) =>
+											tl.updateAnnotationLive(
+												region.id,
+												textEdit(region, {
+													style: { ...region.style, textStrokeWidth: next },
+												}),
+											)
+										}
+										onCommit={() => void tl.commitAnnotationChange()}
+									/>
+									{(region.style?.textStrokeWidth ?? 0) > 0 ? (
+										<TextColorField
+											label={ts("annotation.textOutlineColor")}
+											value={region.style?.textStrokeColor ?? "#000000"}
+											plate={region.style?.backgroundColor ?? "transparent"}
+											onChange={(next) =>
+												liveUpdate(region.id, {
+													style: { ...region.style, textStrokeColor: next },
+												})
+											}
+											onCommit={commitAnnotation}
+										/>
+									) : null}
+								</div>,
+							)
+						: null}
+					{region.type === "text"
+						? paneStack(
 								ts("textAnimation.title"),
 								// Les sept animations existaient : nommées dans le schéma, traduites dans les
 								// treize langues, transportées jusqu'au compositeur — et injouables, faute de

@@ -3211,6 +3211,13 @@ impl Compositor {
                                 quad_px[0].round().max(1.0) as u32,
                                 quad_px[1].round().max(1.0) as u32,
                             ],
+                            // Meme produit que la taille de police : fraction de la
+                            // hauteur d'ancrage -> pixels de sortie.
+                            stroke_px: text.stroke_width_rel * (anchor[3] * rh),
+                            stroke_color: parse_hex(
+                                text.stroke_color.as_deref().unwrap_or("#000000"),
+                            )
+                            .unwrap_or([0.0, 0.0, 0.0, 1.0]),
                         };
                         let glyphs = match raster.rasterize(&self.gpu, &spec) {
                             Ok(gl) => gl,
@@ -3320,6 +3327,40 @@ impl Compositor {
                             }
                         }
 
+                        // CONTOUR DES GLYPHES. L'atlas R8 ne porte qu'une couverture
+                        // et une seule couleur de texte : le contour est donc le meme
+                        // quad repete sur un cercle, dans la couleur du contour, AVANT
+                        // le quad de remplissage qui recouvre la moitie interieure.
+                        // Meme astuce que dans les rasteriseurs Windows/macOS.
+                        if spec.stroke_px > 0.0 {
+                            let stroke = spec.stroke_color;
+                            for (dx, dy) in crate::text_outline::outline_offsets(spec.stroke_px) {
+                                let cb = LayerCB {
+                                    dst: [
+                                        anim_dst[0] + dx / rw,
+                                        anim_dst[1] + dy / rh,
+                                        anim_dst[2],
+                                        anim_dst[3],
+                                    ],
+                                    src: anim_src,
+                                    quad_px: [anim_dst[2] * rw, anim_dst[3] * rh],
+                                    mode: 11.0,
+                                    color: [
+                                        stroke[0],
+                                        stroke[1],
+                                        stroke[2],
+                                        stroke[3] * anim.opacity,
+                                    ],
+                                    ..Default::default()
+                                };
+                                let layer = self.make_bind(
+                                    &cb,
+                                    Some((&glyphs.view, &glyphs.view, &glyphs.view)),
+                                    &dummy,
+                                );
+                                ann_draws.push(AnnDraw { layer, _glyphs: None, _tex: None });
+                            }
+                        }
                         let cb = LayerCB {
                             dst: anim_dst,
                             src: anim_src,

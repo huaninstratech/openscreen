@@ -281,9 +281,9 @@ describe("export cancellation", () => {
 		fireEvent.click(cancel);
 		await waitFor(() => expect(cancelExportNative).toHaveBeenCalledWith(id));
 		await waitFor(() => expect(cancel).toBeEnabled());
-		// 10 s at the default 60 fps: 60 frames is 10%.
+		// 10 s at the source's 30 fps (the 60 fps default is capped): 60 frames is 20%.
 		act(() => progress(60, id));
-		expect(screen.getByText("10%")).toBeVisible();
+		expect(screen.getByText("20%")).toBeVisible();
 		await act(async () => job.resolve(STATS));
 		expect(screen.getByText("/tmp/result.gif")).toBeVisible();
 		expect(toast.success).toHaveBeenCalledOnce();

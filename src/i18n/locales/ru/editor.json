@@ -188,6 +188,7 @@
 		"quality": "Качество",
 		"qualityMatchRecording": "Как в записи",
 		"frameRate": "Частота кадров",
+		"fpsCappedToSource": "Capped to {{fps}} FPS (source)",
 		"size": "Размер",
 		"loopGif": "Зациклить GIF",
 		"loopOn": "Зацикливание включено",

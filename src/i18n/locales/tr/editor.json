@@ -188,6 +188,7 @@
 		"quality": "Kalite",
 		"qualityMatchRecording": "Kayıtla eşleştir",
 		"frameRate": "Kare hızı",
+		"fpsCappedToSource": "Capped to {{fps}} FPS (source)",
 		"size": "Boyut",
 		"loopGif": "GIF'i döngüye al",
 		"loopOn": "Döngü açık",

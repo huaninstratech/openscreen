@@ -67,6 +67,8 @@
 		"blurTypeMosaic": "Мозаика",
 		"colorWheel": "Цветовой круг",
 		"textColor": "Цвет текста",
+		"textOutline": "Text outline",
+		"textOutlineColor": "Outline color",
 		"title": "Настройки аннотаций",
 		"blurType": "Тип размытия",
 		"typeBlur": "Размытие",

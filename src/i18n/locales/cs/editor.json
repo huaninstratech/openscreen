@@ -188,6 +188,7 @@
 		"quality": "Kvalita",
 		"qualityMatchRecording": "Odpovídat nahrávce",
 		"frameRate": "Snímkový kmitočet",
+		"fpsCappedToSource": "Capped to {{fps}} FPS (source)",
 		"size": "Velikost",
 		"loopGif": "Opakovat GIF",
 		"loopOn": "Opakování zapnuto",

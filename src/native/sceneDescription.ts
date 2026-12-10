@@ -1659,6 +1659,10 @@ export function buildSceneDescription(
 							fontStyle: style.fontStyle,
 							textDecoration: style.textDecoration,
 							textAlign: style.textAlign,
+							// Same unit as fontSizeRel (fraction of the anchor height), so the
+							// outline keeps its proportion to the glyphs at any resolution.
+							strokeWidthRel: annotationFontSizeFraction(style.textStrokeWidth ?? 0),
+							strokeColor: style.textStrokeColor ?? "#000000",
 							...(verticalAlign ? { verticalAlign } : {}),
 							animation: style.textAnimation ?? null,
 						},

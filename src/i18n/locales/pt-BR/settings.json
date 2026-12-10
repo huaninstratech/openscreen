@@ -67,6 +67,8 @@
 		"blurTypeMosaic": "Mosaico",
 		"colorWheel": "Roda de Cores",
 		"textColor": "Cor do Texto",
+		"textOutline": "Text outline",
+		"textOutlineColor": "Outline color",
 		"title": "Configurações de Anotação",
 		"blurType": "Tipo de Desfoque",
 		"typeBlur": "Desfoque",

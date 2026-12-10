@@ -188,6 +188,7 @@
 		"quality": "Qualité",
 		"qualityMatchRecording": "Comme l'enregistrement",
 		"frameRate": "Fréquence d'images",
+		"fpsCappedToSource": "Capped to {{fps}} FPS (source)",
 		"size": "Taille",
 		"loopGif": "Boucle GIF",
 		"loopOn": "Boucle activée",

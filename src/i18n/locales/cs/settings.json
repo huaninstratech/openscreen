@@ -67,6 +67,8 @@
 		"blurTypeMosaic": "Mozaika",
 		"colorWheel": "Barevné kolo",
 		"textColor": "Barva textu",
+		"textOutline": "Text outline",
+		"textOutlineColor": "Outline color",
 		"title": "Nastavení anotace",
 		"blurType": "Typ rozmazání",
 		"typeBlur": "Rozmazání",

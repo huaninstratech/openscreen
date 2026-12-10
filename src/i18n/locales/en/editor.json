@@ -188,6 +188,7 @@
 		"quality": "Quality",
 		"qualityMatchRecording": "Match recording",
 		"frameRate": "Frame rate",
+		"fpsCappedToSource": "Capped to {{fps}} FPS (source)",
 		"size": "Size",
 		"loopGif": "Loop GIF",
 		"loopOn": "Loop on",

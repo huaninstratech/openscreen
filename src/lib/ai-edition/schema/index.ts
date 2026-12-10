@@ -443,6 +443,10 @@ const annotationStyleSchema = z.object({
 	textAnimation: z
 		.enum(["none", "fade", "rise", "pop", "slide-left", "typewriter", "pulse"])
 		.optional(),
+	// Outline around glyphs: width in px at the 1080p reference height, colour as CSS.
+	// Bounded so a corrupted project cannot ask the native rasteriser for a giant stroke.
+	textStrokeWidth: z.number().min(0).max(40).optional(),
+	textStrokeColor: z.string().optional(),
 });
 
 // v5 clip anchor — the source of truth for a modifier's position. A region the user drew

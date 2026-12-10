@@ -45,6 +45,11 @@ pub struct TextSpec {
     pub valign: String,
     /// Taille de la boite en px de sortie.
     pub box_px: [u32; 2],
+    /// Epaisseur du contour des glyphes en px (0 = pas de contour) et sa couleur RGBA.
+    /// L'atlas R8 ne porte qu'une couverture : le contour est dessine par le
+    /// compositeur en repetant le quad, pas ici.
+    pub stroke_px: f32,
+    pub stroke_color: [f32; 4],
 }
 
 impl TextSpec {
@@ -73,6 +78,10 @@ impl TextSpec {
         mix(self.valign.as_bytes());
         mix(&self.box_px[0].to_le_bytes());
         mix(&self.box_px[1].to_le_bytes());
+        mix(&self.stroke_px.to_bits().to_le_bytes());
+        for c in self.stroke_color {
+            mix(&c.to_bits().to_le_bytes());
+        }
         h
     }
 }
@@ -461,6 +470,8 @@ mod tests {
             align: align.to_owned(),
             valign: "center".to_owned(),
             box_px: [400, 200],
+            stroke_px: 0.0,
+            stroke_color: [0.0, 0.0, 0.0, 1.0],
         }
     }
 

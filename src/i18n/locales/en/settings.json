@@ -67,6 +67,8 @@
 		"blurTypeMosaic": "Mosaic",
 		"colorWheel": "Color wheel",
 		"textColor": "Text Color",
+		"textOutline": "Text outline",
+		"textOutlineColor": "Outline color",
 		"title": "Annotation settings",
 		"blurType": "Blur type",
 		"typeBlur": "Blur",

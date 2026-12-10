@@ -529,6 +529,13 @@ pub struct SceneAnnotationText {
     pub vertical_align: Option<String>,
     #[serde(default)]
     pub animation: Option<String>,
+    /// Épaisseur du contour des glyphes, en **fraction de la hauteur du rect écran**,
+    /// même unité que `font_size_rel`. Absent / 0 = pas de contour.
+    #[serde(default)]
+    pub stroke_width_rel: f32,
+    /// Couleur du contour (chaîne CSS). Absent = noir.
+    #[serde(default)]
+    pub stroke_color: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

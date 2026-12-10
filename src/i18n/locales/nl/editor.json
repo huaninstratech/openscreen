@@ -188,6 +188,7 @@
 		"quality": "Kwaliteit",
 		"qualityMatchRecording": "Gelijk aan opname",
 		"frameRate": "Framerate",
+		"fpsCappedToSource": "Capped to {{fps}} FPS (source)",
 		"size": "Grootte",
 		"loopGif": "GIF herhalen",
 		"loopOn": "Herhalen aan",
