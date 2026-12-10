@@ -20,6 +20,7 @@
 		"status": "الحالة",
 		"format": "الصيغة",
 		"frames": "الإطارات",
+		"timeRemaining": "About {{time}} remaining",
 		"cancelExport": "إلغاء التصدير",
 		"savedSuccessfully": "تم حفظ {{format}} بنجاح!"
 	},

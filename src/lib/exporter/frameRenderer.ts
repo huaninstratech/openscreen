@@ -132,12 +132,19 @@ interface LayoutCache {
 
 // Renders video frames with all effects (background, zoom, crop, blur, shadow) to an offscreen canvas for export.
 
+// The soft drop-shadow is baked at 1/N resolution and upscaled on composite.
+const SHADOW_DOWNSCALE = 2;
+// Blur radii/offsets are authored for full resolution, so they scale with the bake.
+const SHADOW_FILTER_SCALE = 1 / SHADOW_DOWNSCALE;
+
 export class FrameRenderer {
 	private app: Application | null = null;
 	private cameraContainer: Container | null = null;
 	private videoContainer: Container | null = null;
 	private videoSprite: Sprite | null = null;
 	private backgroundSprite: HTMLCanvasElement | null = null;
+	// The wallpaper is static, so the blurred variant is baked once instead of per frame.
+	private blurredBackgroundSprite: HTMLCanvasElement | null = null;
 	private maskGraphics: Graphics | null = null;
 	private blurFilter: BlurFilter | null = null;
 	private motionBlurFilter: MotionBlurFilter | null = null;
@@ -254,9 +261,11 @@ export class FrameRenderer {
 		}
 
 		if (this.config.showShadow) {
+			// The shadow is soft by nature, so it is baked at half resolution and upscaled
+			// when composited. This keeps the Gaussian intact while cutting filter cost ~4x.
 			this.shadowCanvas = document.createElement("canvas");
-			this.shadowCanvas.width = this.config.width;
-			this.shadowCanvas.height = this.config.height;
+			this.shadowCanvas.width = Math.max(1, Math.round(this.config.width / SHADOW_DOWNSCALE));
+			this.shadowCanvas.height = Math.max(1, Math.round(this.config.height / SHADOW_DOWNSCALE));
 			this.shadowCtx = this.shadowCanvas.getContext("2d", {
 				willReadFrequently: false,
 			});
@@ -369,6 +378,18 @@ export class FrameRenderer {
 		}
 
 		this.backgroundSprite = bgCanvas;
+
+		if (this.config.showBlur) {
+			const blurredCanvas = document.createElement("canvas");
+			blurredCanvas.width = this.config.width;
+			blurredCanvas.height = this.config.height;
+			const blurredCtx = blurredCanvas.getContext("2d");
+			if (blurredCtx) {
+				blurredCtx.filter = "blur(6px)"; // Canvas blur is weaker than CSS
+				blurredCtx.drawImage(bgCanvas, 0, 0, this.config.width, this.config.height);
+				this.blurredBackgroundSprite = blurredCanvas;
+			}
+		}
 	}
 
 	async renderFrame(
@@ -500,21 +521,23 @@ export class FrameRenderer {
 			const shadowCtx = this.shadowCtx;
 			const w = this.foregroundCanvas.width;
 			const h = this.foregroundCanvas.height;
-			shadowCtx.clearRect(0, 0, w, h);
+			const sw = this.shadowCanvas.width;
+			const sh = this.shadowCanvas.height;
+			shadowCtx.clearRect(0, 0, sw, sh);
 			shadowCtx.save();
 			const intensity = this.config.shadowIntensity;
-			const baseBlur1 = 48 * intensity;
-			const baseBlur2 = 16 * intensity;
-			const baseBlur3 = 8 * intensity;
+			const baseBlur1 = 48 * intensity * SHADOW_FILTER_SCALE;
+			const baseBlur2 = 16 * intensity * SHADOW_FILTER_SCALE;
+			const baseBlur3 = 8 * intensity * SHADOW_FILTER_SCALE;
 			const baseAlpha1 = 0.7 * intensity;
 			const baseAlpha2 = 0.5 * intensity;
 			const baseAlpha3 = 0.3 * intensity;
-			const baseOffset = 12 * intensity;
+			const baseOffset = 12 * intensity * SHADOW_FILTER_SCALE;
 			shadowCtx.filter = `drop-shadow(0 ${baseOffset}px ${baseBlur1}px rgba(0,0,0,${baseAlpha1})) drop-shadow(0 ${baseOffset / 3}px ${baseBlur2}px rgba(0,0,0,${baseAlpha2})) drop-shadow(0 ${baseOffset / 6}px ${baseBlur3}px rgba(0,0,0,${baseAlpha3}))`;
-			shadowCtx.drawImage(this.foregroundCanvas, 0, 0, w, h);
+			shadowCtx.drawImage(this.foregroundCanvas, 0, 0, w, h, 0, 0, sw, sh);
 			shadowCtx.restore();
 			if (this.compositeCtx) {
-				this.compositeCtx.drawImage(this.shadowCanvas, 0, 0);
+				this.compositeCtx.drawImage(this.shadowCanvas, 0, 0, w, h);
 			}
 		} else if (this.compositeCtx && this.foregroundCanvas) {
 			// Flat path or 3D-without-shadow: stamp foreground directly
@@ -973,15 +996,8 @@ export class FrameRenderer {
 		// 3D rotation pass, matching the preview.
 		bgCtx.clearRect(0, 0, w, h);
 		if (this.backgroundSprite) {
-			const bgCanvas = this.backgroundSprite;
-			if (this.config.showBlur) {
-				bgCtx.save();
-				bgCtx.filter = "blur(6px)"; // Canvas blur is weaker than CSS
-				bgCtx.drawImage(bgCanvas, 0, 0, w, h);
-				bgCtx.restore();
-			} else {
-				bgCtx.drawImage(bgCanvas, 0, 0, w, h);
-			}
+			// Pre-blurred at init when blur is enabled; the wallpaper never changes.
+			bgCtx.drawImage(this.blurredBackgroundSprite ?? this.backgroundSprite, 0, 0, w, h);
 		} else {
 			console.warn("[FrameRenderer] No background sprite found during compositing!");
 		}
@@ -997,20 +1013,22 @@ export class FrameRenderer {
 			this.shadowCtx
 		) {
 			const shadowCtx = this.shadowCtx;
-			shadowCtx.clearRect(0, 0, w, h);
+			const sw = this.shadowCanvas.width;
+			const sh = this.shadowCanvas.height;
+			shadowCtx.clearRect(0, 0, sw, sh);
 			shadowCtx.save();
 
 			const intensity = this.config.shadowIntensity;
-			const baseBlur1 = 48 * intensity;
-			const baseBlur2 = 16 * intensity;
-			const baseBlur3 = 8 * intensity;
+			const baseBlur1 = 48 * intensity * SHADOW_FILTER_SCALE;
+			const baseBlur2 = 16 * intensity * SHADOW_FILTER_SCALE;
+			const baseBlur3 = 8 * intensity * SHADOW_FILTER_SCALE;
 			const baseAlpha1 = 0.7 * intensity;
 			const baseAlpha2 = 0.5 * intensity;
 			const baseAlpha3 = 0.3 * intensity;
-			const baseOffset = 12 * intensity;
+			const baseOffset = 12 * intensity * SHADOW_FILTER_SCALE;
 
 			shadowCtx.filter = `drop-shadow(0 ${baseOffset}px ${baseBlur1}px rgba(0,0,0,${baseAlpha1})) drop-shadow(0 ${baseOffset / 3}px ${baseBlur2}px rgba(0,0,0,${baseAlpha2})) drop-shadow(0 ${baseOffset / 6}px ${baseBlur3}px rgba(0,0,0,${baseAlpha3}))`;
-			shadowCtx.drawImage(videoCanvas, 0, 0, w, h);
+			shadowCtx.drawImage(videoCanvas, 0, 0, w, h, 0, 0, sw, sh);
 			shadowCtx.restore();
 			fgCtx.drawImage(this.shadowCanvas, 0, 0, w, h);
 		} else {

@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
 	getSourceCopyFastPathBlockers,
+	isSourceContainerMatch,
 	isSourceCopyFastPathEligible,
+	resolveEncoderPreferences,
+	resolveExportFrameRate,
+	resolveVideoCodec,
 	type VideoExporterConfig,
 } from "./videoExporter";
 
@@ -117,5 +121,71 @@ describe("getSourceCopyFastPathBlockers", () => {
 				height: 1032,
 			}),
 		).toContain("output-size 1920x1080 differs from source 1920x1032");
+	});
+});
+
+describe("resolveExportFrameRate", () => {
+	it("caps the requested rate at the source frame rate", () => {
+		expect(resolveExportFrameRate(60, 30)).toBe(30);
+		expect(resolveExportFrameRate(60, 29.97)).toBe(29.97);
+	});
+
+	it("keeps the requested rate when the source is faster", () => {
+		expect(resolveExportFrameRate(30, 60)).toBe(30);
+		expect(resolveExportFrameRate(60, 60)).toBe(60);
+	});
+
+	it("falls back to sane values for bad input", () => {
+		expect(resolveExportFrameRate(60, Number.NaN)).toBe(60);
+		expect(resolveExportFrameRate(Number.NaN, 30)).toBe(30);
+		expect(resolveExportFrameRate(60, 1)).toBe(10);
+	});
+});
+
+describe("resolveEncoderPreferences", () => {
+	it("defaults to software-first on Windows and hardware-first elsewhere", () => {
+		expect(resolveEncoderPreferences("Mozilla/5.0 (Windows NT 10.0)")).toEqual([
+			"prefer-software",
+			"prefer-hardware",
+		]);
+		expect(resolveEncoderPreferences("Mozilla/5.0 (Macintosh)")).toEqual([
+			"prefer-hardware",
+			"prefer-software",
+		]);
+	});
+
+	it("honours an explicit preference while keeping a fallback", () => {
+		expect(resolveEncoderPreferences("Mozilla/5.0 (Windows NT 10.0)", "hardware")).toEqual([
+			"prefer-hardware",
+			"prefer-software",
+		]);
+		expect(resolveEncoderPreferences("Mozilla/5.0 (Macintosh)", "software")).toEqual([
+			"prefer-software",
+			"prefer-hardware",
+		]);
+	});
+});
+
+describe("resolveVideoCodec", () => {
+	it("picks a codec the container can hold", () => {
+		expect(resolveVideoCodec("mp4")).toBe("avc1.640033");
+		expect(resolveVideoCodec("webm")).toBe("vp09.00.10.08");
+	});
+
+	it("keeps an explicit codec", () => {
+		expect(resolveVideoCodec("mp4", "av01.0.04M.08")).toBe("av01.0.04M.08");
+	});
+});
+
+describe("isSourceContainerMatch", () => {
+	it("matches by blob type", () => {
+		expect(isSourceContainerMatch("x", { type: "video/mp4" }, "mp4")).toBe(true);
+		expect(isSourceContainerMatch("x", { type: "video/webm" }, "webm")).toBe(true);
+		expect(isSourceContainerMatch("x", { type: "video/webm" }, "mp4")).toBe(false);
+	});
+
+	it("matches by file extension when the type is unknown", () => {
+		expect(isSourceContainerMatch("/tmp/recording.webm", { type: "" }, "webm")).toBe(true);
+		expect(isSourceContainerMatch("/tmp/recording.mp4", { type: "" }, "webm")).toBe(false);
 	});
 });

@@ -20,6 +20,7 @@
 		"status": "Statut",
 		"format": "Format",
 		"frames": "Images",
+		"timeRemaining": "About {{time}} remaining",
 		"cancelExport": "Annuler l'export",
 		"savedSuccessfully": "{{format}} enregistré avec succès !"
 	},

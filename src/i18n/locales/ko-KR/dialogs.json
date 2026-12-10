@@ -20,6 +20,7 @@
 		"status": "상태",
 		"format": "형식",
 		"frames": "프레임",
+		"timeRemaining": "About {{time}} remaining",
 		"cancelExport": "내보내기 취소",
 		"savedSuccessfully": "{{format}} 저장이 완료되었습니다!"
 	},

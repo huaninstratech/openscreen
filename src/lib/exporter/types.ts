@@ -4,6 +4,8 @@ export interface ExportConfig {
 	frameRate: number;
 	bitrate: number;
 	codec?: string;
+	/** Output container; defaults to MP4. GIF is handled by GifExporter. */
+	container?: "mp4" | "webm";
 }
 
 export interface ExportProgress {
@@ -17,6 +19,7 @@ export interface ExportProgress {
 
 export interface ExportResult {
 	success: boolean;
+	/** Null/undefined when the export was streamed straight to disk. */
 	blob?: Blob;
 	error?: string;
 	warnings?: string[];
@@ -31,7 +34,7 @@ export interface VideoFrameData {
 export type ExportQuality = "medium" | "good" | "source";
 
 // GIF Export Types
-export type ExportFormat = "mp4" | "gif";
+export type ExportFormat = "mp4" | "webm" | "gif";
 
 export type GifFrameRate = 15 | 20 | 25 | 30;
 

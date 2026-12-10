@@ -1,11 +1,15 @@
 import { WebDemuxer } from "web-demuxer";
 import type { SpeedRegion, TrimRegion } from "@/components/video-editor/types";
 import type { ExportAudioMuxerCodec, VideoMuxer } from "./muxer";
+import { computeKeptSegments } from "./trimRemux";
 
 const AUDIO_BITRATE = 128_000;
 const DECODE_BACKPRESSURE_LIMIT = 20;
 const MIN_SPEED_REGION_DELTA_MS = 0.0001;
-const SEEK_TIMEOUT_MS = 5_000;
+const SPEED_EPSILON = 0.0001;
+// WSOLA analysis parameters, in seconds.
+const WSOLA_FRAME_SEC = 0.02;
+const WSOLA_SEARCH_SEC = 0.008;
 
 export interface ExportAudioCodec {
 	encoderCodec: string;
@@ -154,12 +158,137 @@ export function downmixPlanarChannelsForExport(
 	return output;
 }
 
+/**
+ * Splits kept segments at speed-region boundaries, mirroring the video timeline
+ * semantics. Segments outside any speed region play at 1x.
+ */
+export function splitKeptSegmentsBySpeed(
+	segments: Array<{ startSec: number; endSec: number }>,
+	speedRegions?: SpeedRegion[],
+): Array<{ startSec: number; endSec: number; speed: number }> {
+	if (!speedRegions || speedRegions.length === 0) {
+		return segments.map((segment) => ({ ...segment, speed: 1 }));
+	}
+
+	const result: Array<{ startSec: number; endSec: number; speed: number }> = [];
+	for (const segment of segments) {
+		const overlapping = speedRegions
+			.filter(
+				(region) =>
+					region.startMs / 1000 < segment.endSec && region.endMs / 1000 > segment.startSec,
+			)
+			.sort((a, b) => a.startMs - b.startMs);
+
+		if (overlapping.length === 0) {
+			result.push({ ...segment, speed: 1 });
+			continue;
+		}
+
+		let cursor = segment.startSec;
+		for (const region of overlapping) {
+			const regionStart = Math.max(region.startMs / 1000, segment.startSec);
+			const regionEnd = Math.min(region.endMs / 1000, segment.endSec);
+			if (cursor < regionStart) {
+				result.push({ startSec: cursor, endSec: regionStart, speed: 1 });
+			}
+			result.push({ startSec: regionStart, endSec: regionEnd, speed: region.speed });
+			cursor = regionEnd;
+		}
+		if (cursor < segment.endSec) {
+			result.push({ startSec: cursor, endSec: segment.endSec, speed: 1 });
+		}
+	}
+	return result.filter((segment) => segment.endSec - segment.startSec > SPEED_EPSILON);
+}
+
+/**
+ * Time-stretches `input` by `speed` (2 = twice as fast, half the length) with WSOLA,
+ * which preserves pitch by overlap-adding similar input frames instead of resampling.
+ */
+export function wsolaTimeStretch(
+	input: Float32Array,
+	speed: number,
+	sampleRate = 48000,
+): Float32Array {
+	if (!(speed > 0) || Math.abs(speed - 1) <= SPEED_EPSILON) {
+		return input.slice();
+	}
+
+	const outputLength = Math.max(1, Math.round(input.length / speed));
+	const frameLength = Math.max(32, Math.round(WSOLA_FRAME_SEC * sampleRate));
+	const synthesisHop = Math.floor(frameLength / 2);
+	const analysisHop = Math.max(1, Math.round(synthesisHop * speed));
+	const searchRadius = Math.max(1, Math.round(WSOLA_SEARCH_SEC * sampleRate));
+
+	const window = new Float32Array(frameLength);
+	for (let i = 0; i < frameLength; i++) {
+		window[i] = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / frameLength);
+	}
+
+	const output = new Float32Array(outputLength);
+	const normalizer = new Float32Array(outputLength);
+
+	const maxStart = Math.max(0, input.length - frameLength);
+	const expected = new Float32Array(synthesisHop);
+
+	for (let outPos = 0, frameIndex = 0; outPos < outputLength; frameIndex++) {
+		const nominalStart = Math.min(maxStart, frameIndex * analysisHop);
+
+		// Pick the offset near the nominal position whose overlap best continues the
+		// previous frame (max normalized cross-correlation).
+		let bestStart = nominalStart;
+		if (frameIndex > 0) {
+			let bestScore = -Infinity;
+			const lower = Math.max(0, nominalStart - searchRadius);
+			const upper = Math.min(maxStart, nominalStart + searchRadius);
+			for (let candidate = lower; candidate <= upper; candidate++) {
+				let correlation = 0;
+				let energy = 0;
+				for (let i = 0; i < synthesisHop; i++) {
+					const sample = input[candidate + i];
+					correlation += sample * expected[i];
+					energy += sample * sample;
+				}
+				const score = correlation / Math.sqrt(energy + 1e-9);
+				if (score > bestScore) {
+					bestScore = score;
+					bestStart = candidate;
+				}
+			}
+		}
+
+		for (let i = 0; i < frameLength && outPos + i < outputLength; i++) {
+			output[outPos + i] += window[i] * input[bestStart + i];
+			// Normalize by the window sum (not its square) so Hann overlap-add is unity gain.
+			normalizer[outPos + i] += window[i];
+		}
+
+		// The natural continuation of this frame is what the next frame should match.
+		for (let i = 0; i < synthesisHop; i++) {
+			expected[i] = input[Math.min(input.length - 1, bestStart + synthesisHop + i)];
+		}
+
+		outPos += synthesisHop;
+	}
+
+	// Near the very edges of the signal the window (and thus the overlap sum) is close
+	// to zero; dividing there would amplify numerical noise into huge samples.
+	for (let i = 0; i < outputLength; i++) {
+		if (normalizer[i] > 1e-3) {
+			output[i] /= normalizer[i];
+		}
+	}
+
+	return output;
+}
+
 export class AudioProcessor {
 	private cancelled = false;
 
 	static async selectSupportedExportCodec(
 		sampleRate: number,
 		numberOfChannels: number,
+		preferredMuxerCodec?: ExportAudioMuxerCodec,
 	): Promise<ExportAudioCodec | null> {
 		const channelOptions = [numberOfChannels];
 		if (numberOfChannels > 2) {
@@ -170,7 +299,15 @@ export class AudioProcessor {
 			channelOptions.push(1);
 		}
 
-		for (const codec of EXPORT_AUDIO_CODECS) {
+		// Prefer the codec the output container can hold (AAC for MP4, Opus for WebM).
+		const codecs = preferredMuxerCodec
+			? [
+					...EXPORT_AUDIO_CODECS.filter((codec) => codec.muxerCodec === preferredMuxerCodec),
+					...EXPORT_AUDIO_CODECS.filter((codec) => codec.muxerCodec !== preferredMuxerCodec),
+				]
+			: EXPORT_AUDIO_CODECS;
+
+		for (const codec of codecs) {
 			for (const channels of channelOptions) {
 				const support = await AudioEncoder.isConfigSupported({
 					codec: codec.encoderCodec,
@@ -189,6 +326,7 @@ export class AudioProcessor {
 
 	static async selectSupportedExportCodecForSource(
 		demuxer: WebDemuxer,
+		preferredMuxerCodec?: ExportAudioMuxerCodec,
 	): Promise<ExportAudioCodec | null> {
 		let audioConfig: AudioDecoderConfig;
 		try {
@@ -206,6 +344,7 @@ export class AudioProcessor {
 		return AudioProcessor.selectSupportedExportCodec(
 			audioConfig.sampleRate || 48000,
 			audioConfig.numberOfChannels || 2,
+			preferredMuxerCodec,
 		);
 	}
 
@@ -216,7 +355,7 @@ export class AudioProcessor {
 	async process(
 		demuxer: WebDemuxer,
 		muxer: VideoMuxer,
-		videoUrl: string,
+		_videoUrl: string,
 		trimRegions: TrimRegion[] | undefined,
 		speedRegions: SpeedRegion[] | undefined,
 		validatedDurationSec: number,
@@ -229,18 +368,16 @@ export class AudioProcessor {
 					.sort((a, b) => a.startMs - b.startMs)
 			: [];
 
-		// Speed edits need timeline playback to preserve pitch.
+		// Speed edits are rendered offline with pitch-preserving time stretching.
 		if (sortedSpeedRegions.length > 0) {
-			const renderedAudioBlob = await this.renderPitchPreservedTimelineAudio(
-				videoUrl,
+			await this.renderSpeedAdjustedAudioOffline(
+				demuxer,
+				muxer,
 				sortedTrims,
 				sortedSpeedRegions,
 				validatedDurationSec,
+				exportCodec,
 			);
-			if (!this.cancelled && renderedAudioBlob.size > 0) {
-				await this.muxRenderedAudioBlob(renderedAudioBlob, muxer, exportCodec);
-				return;
-			}
 			return;
 		}
 
@@ -273,74 +410,12 @@ export class AudioProcessor {
 			return;
 		}
 
-		// Phase 1: decode, skipping trimmed regions.
-		const decodedFrames: AudioData[] = [];
-
-		const decoder = new AudioDecoder({
-			output: (data: AudioData) => decodedFrames.push(data),
-			error: (e: DOMException) => console.error("[AudioProcessor] Decode error:", e),
-		});
-		decoder.configure(audioConfig);
-
-		const safeReadEndSec =
-			typeof readEndSec === "number" && Number.isFinite(readEndSec)
-				? Math.max(0, readEndSec)
-				: undefined;
-		const audioStream =
-			safeReadEndSec !== undefined
-				? demuxer.read("audio", 0, safeReadEndSec)
-				: demuxer.read("audio");
-		const reader = audioStream.getReader();
-
-		try {
-			while (!this.cancelled) {
-				const { done, value: chunk } = await reader.read();
-				if (done || !chunk) break;
-
-				const timestampMs = chunk.timestamp / 1000;
-				if (this.isInTrimRegion(timestampMs, sortedTrims)) continue;
-
-				decoder.decode(chunk);
-
-				while (decoder.decodeQueueSize > DECODE_BACKPRESSURE_LIMIT && !this.cancelled) {
-					await new Promise((resolve) => setTimeout(resolve, 1));
-				}
-			}
-		} finally {
-			try {
-				await reader.cancel();
-			} catch {
-				/* reader already closed */
-			}
-		}
-
-		if (decoder.state === "configured") {
-			await decoder.flush();
-			decoder.close();
-		}
-
-		if (this.cancelled || decodedFrames.length === 0) {
-			for (const frame of decodedFrames) frame.close();
-			return;
-		}
-
-		// Phase 2: re-encode with timestamps adjusted for trim gaps.
-		const encodedChunks: { chunk: EncodedAudioChunk; meta?: EncodedAudioChunkMetadata }[] = [];
-
-		const encoder = new AudioEncoder({
-			output: (chunk: EncodedAudioChunk, meta?: EncodedAudioChunkMetadata) => {
-				encodedChunks.push({ chunk, meta });
-			},
-			error: (e: DOMException) => console.error("[AudioProcessor] Encode error:", e),
-		});
-
 		const sampleRate = audioConfig.sampleRate || 48000;
 		const channels = audioConfig.numberOfChannels || 2;
 		const selectedCodec =
 			exportCodec ?? (await AudioProcessor.selectSupportedExportCodec(sampleRate, channels));
 		if (!selectedCodec) {
 			console.warn("[AudioProcessor] No supported audio export codec, skipping audio");
-			for (const frame of decodedFrames) frame.close();
 			return;
 		}
 
@@ -358,31 +433,106 @@ export class AudioProcessor {
 			console.warn(
 				`[AudioProcessor] ${selectedCodec.label} encoding not supported, skipping audio`,
 			);
-			for (const frame of decodedFrames) frame.close();
 			return;
 		}
 
+		// Streaming: decoded frames are re-encoded as they arrive and encoded chunks are
+		// fed to the muxer immediately, so memory stays bounded by the backpressure limits
+		// instead of holding the whole track's PCM (and every encoded chunk) at once.
+		let decodedFrameCount = 0;
+		let encodedChunkCount = 0;
+		let decodeError: Error | null = null;
+		let encodeError: Error | null = null;
+		let muxChain: Promise<void> = Promise.resolve();
+		let muxError: Error | null = null;
+
+		const encoder = new AudioEncoder({
+			output: (chunk: EncodedAudioChunk, meta?: EncodedAudioChunkMetadata) => {
+				encodedChunkCount++;
+				muxChain = muxChain
+					.then(() => muxer.addAudioChunk(chunk, meta))
+					.catch((e) => {
+						muxError = muxError ?? (e instanceof Error ? e : new Error(String(e)));
+					});
+			},
+			error: (e: DOMException) => {
+				console.error("[AudioProcessor] Encode error:", e);
+				encodeError = new Error(`Audio encoder error: ${e.message}`);
+			},
+		});
 		encoder.configure(encodeConfig);
 
-		for (const audioData of decodedFrames) {
-			if (this.cancelled) {
-				audioData.close();
-				continue;
+		const decoder = new AudioDecoder({
+			output: (data: AudioData) => {
+				decodedFrameCount++;
+				if (this.cancelled || encodeError) {
+					data.close();
+					return;
+				}
+
+				const timestampMs = data.timestamp / 1000;
+				const trimOffsetMs = this.computeTrimOffset(timestampMs, sortedTrims);
+				const adjustedTimestampUs = data.timestamp - trimOffsetMs * 1000;
+
+				const adjusted = this.cloneForEncoding(
+					data,
+					Math.max(0, adjustedTimestampUs),
+					outputChannels,
+				);
+				data.close();
+
+				try {
+					encoder.encode(adjusted);
+				} finally {
+					adjusted.close();
+				}
+			},
+			error: (e: DOMException) => {
+				console.error("[AudioProcessor] Decode error:", e);
+				decodeError = new Error(`Audio decoder error: ${e.message}`);
+			},
+		});
+		decoder.configure(audioConfig);
+
+		const safeReadEndSec =
+			typeof readEndSec === "number" && Number.isFinite(readEndSec)
+				? Math.max(0, readEndSec)
+				: undefined;
+		const audioStream =
+			safeReadEndSec !== undefined
+				? demuxer.read("audio", 0, safeReadEndSec)
+				: demuxer.read("audio");
+		const reader = audioStream.getReader();
+
+		try {
+			while (!this.cancelled && !decodeError && !encodeError) {
+				const { done, value: chunk } = await reader.read();
+				if (done || !chunk) break;
+
+				const timestampMs = chunk.timestamp / 1000;
+				if (this.isInTrimRegion(timestampMs, sortedTrims)) continue;
+
+				decoder.decode(chunk);
+
+				while (
+					(decoder.decodeQueueSize > DECODE_BACKPRESSURE_LIMIT ||
+						encoder.encodeQueueSize > DECODE_BACKPRESSURE_LIMIT) &&
+					!this.cancelled
+				) {
+					await new Promise((resolve) => setTimeout(resolve, 1));
+				}
 			}
+		} finally {
+			try {
+				await reader.cancel();
+			} catch {
+				/* reader already closed */
+			}
+		}
 
-			const timestampMs = audioData.timestamp / 1000;
-			const trimOffsetMs = this.computeTrimOffset(timestampMs, sortedTrims);
-			const adjustedTimestampUs = audioData.timestamp - trimOffsetMs * 1000;
-
-			const adjusted = this.cloneForEncoding(
-				audioData,
-				Math.max(0, adjustedTimestampUs),
-				outputChannels,
-			);
-			audioData.close();
-
-			encoder.encode(adjusted);
-			adjusted.close();
+		if (decoder.state === "configured") {
+			await decoder.flush();
+			decoder.close();
 		}
 
 		if (encoder.state === "configured") {
@@ -390,350 +540,247 @@ export class AudioProcessor {
 			encoder.close();
 		}
 
-		// Phase 3: flush encoded chunks to muxer.
-		for (const { chunk, meta } of encodedChunks) {
-			if (this.cancelled) break;
-			await muxer.addAudioChunk(chunk, meta);
-		}
+		await muxChain;
+
+		if (decodeError) throw decodeError;
+		if (encodeError) throw encodeError;
+		if (muxError) throw muxError;
 
 		console.log(
-			`[AudioProcessor] Processed ${decodedFrames.length} audio frames, encoded ${encodedChunks.length} chunks`,
+			`[AudioProcessor] Processed ${decodedFrameCount} audio frames, encoded ${encodedChunkCount} chunks`,
 		);
 	}
-
-	// Speed-aware path mirroring preview semantics (trim skipping + playbackRate). Relies on
-	// browser media playback to preserve pitch and avoid the chipmunk effect.
-	private async renderPitchPreservedTimelineAudio(
-		videoUrl: string,
-		trimRegions: TrimRegion[],
-		speedRegions: SpeedRegion[],
+	// Speed-aware path: renders the final audio timeline offline instead of replaying
+	// it in real time. Each kept segment is time-stretched with WSOLA (pitch preserved),
+	// laid into its slot of the output timeline, then encoded once.
+	private async renderSpeedAdjustedAudioOffline(
+		demuxer: WebDemuxer,
+		muxer: VideoMuxer,
+		sortedTrims: TrimRegion[],
+		sortedSpeedRegions: SpeedRegion[],
 		validatedDurationSec: number,
-	): Promise<Blob> {
-		const media = document.createElement("audio");
-		media.src = videoUrl;
-		media.preload = "auto";
-
-		const pitchMedia = media as HTMLMediaElement & {
-			preservesPitch?: boolean;
-			mozPreservesPitch?: boolean;
-			webkitPreservesPitch?: boolean;
-		};
-		pitchMedia.preservesPitch = true;
-		pitchMedia.mozPreservesPitch = true;
-		pitchMedia.webkitPreservesPitch = true;
-
-		await this.waitForLoadedMetadata(media);
-		if (this.cancelled) {
-			throw new Error("Export cancelled");
-		}
-
-		const audioContext = new AudioContext();
-		const sourceNode = audioContext.createMediaElementSource(media);
-		const destinationNode = audioContext.createMediaStreamDestination();
-		sourceNode.connect(destinationNode);
-
-		let rafId: number | null = null;
-		let recorder: MediaRecorder | null = null;
-		let recordedBlobPromise: Promise<Blob> | null = null;
-
+		exportCodec?: ExportAudioCodec,
+	): Promise<void> {
+		let audioConfig: AudioDecoderConfig;
 		try {
-			if (audioContext.state === "suspended") {
-				await audioContext.resume();
-			}
-
-			// Skip initial trim region(s) before recording so the first rAF frames don't
-			// capture trimmed audio. Loops to handle back-to-back/overlapping trims at t=0.
-			const effectiveEnd = validatedDurationSec;
-			let startPosition = 0;
-			for (let i = 0; i <= trimRegions.length; i++) {
-				const activeTrim = this.findActiveTrimRegion(startPosition * 1000, trimRegions);
-				if (!activeTrim) break;
-				startPosition = activeTrim.endMs / 1000;
-				if (startPosition >= effectiveEnd) break;
-			}
-
-			if (startPosition >= effectiveEnd) {
-				// Everything is trimmed; return a silent blob.
-				return new Blob([], { type: "audio/webm" });
-			}
-
-			await this.seekTo(media, startPosition);
-
-			// Set initial playback rate for the starting position.
-			const initialSpeedRegion = this.findActiveSpeedRegion(startPosition * 1000, speedRegions);
-			if (initialSpeedRegion) {
-				media.playbackRate = initialSpeedRegion.speed;
-			}
-
-			// Start recording only after seeking past trims.
-			const recording = this.startAudioRecording(destinationNode.stream);
-			recorder = recording.recorder;
-			recordedBlobPromise = recording.recordedBlobPromise;
-			await media.play();
-
-			await new Promise<void>((resolve, reject) => {
-				const cleanup = () => {
-					if (rafId !== null) {
-						cancelAnimationFrame(rafId);
-						rafId = null;
-					}
-					media.removeEventListener("error", onError);
-					media.removeEventListener("ended", onEnded);
-				};
-
-				const onError = () => {
-					cleanup();
-					reject(new Error("Failed while rendering speed-adjusted audio timeline"));
-				};
-
-				const onEnded = () => {
-					cleanup();
-					resolve();
-				};
-
-				const tick = () => {
-					if (this.cancelled) {
-						cleanup();
-						resolve();
-						return;
-					}
-
-					// Stop at validated duration; media.duration can be inflated by bad
-					// container metadata.
-					if (media.currentTime >= validatedDurationSec) {
-						media.pause();
-						cleanup();
-						resolve();
-						return;
-					}
-
-					const currentTimeMs = media.currentTime * 1000;
-					const activeTrimRegion = this.findActiveTrimRegion(currentTimeMs, trimRegions);
-
-					if (activeTrimRegion && !media.paused && !media.ended) {
-						const skipToTime = activeTrimRegion.endMs / 1000;
-						if (skipToTime >= media.duration || skipToTime >= validatedDurationSec) {
-							media.pause();
-							cleanup();
-							resolve();
-							return;
-						}
-						// Pause recording during the seek so we don't capture silence/noise.
-						media.pause();
-						if (recorder?.state === "recording") recorder.pause();
-						const onSeeked = () => {
-							clearTimeout(seekTimer);
-							if (this.cancelled) {
-								cleanup();
-								resolve();
-								return;
-							}
-							if (recorder?.state === "paused") recorder.resume();
-							media
-								.play()
-								.then(() => {
-									if (!this.cancelled) rafId = requestAnimationFrame(tick);
-								})
-								.catch((err) => {
-									cleanup();
-									reject(
-										new Error(
-											`Failed to resume playback after trim seek: ${err instanceof Error ? err.message : String(err)}`,
-										),
-									);
-								});
-						};
-						const seekTimer = window.setTimeout(() => {
-							media.removeEventListener("seeked", onSeeked);
-							cleanup();
-							reject(new Error("Audio seek timed out while skipping trim region"));
-						}, SEEK_TIMEOUT_MS);
-						media.addEventListener("seeked", onSeeked, { once: true });
-						media.currentTime = skipToTime;
-						return;
-					}
-
-					const activeSpeedRegion = this.findActiveSpeedRegion(currentTimeMs, speedRegions);
-					const playbackRate = activeSpeedRegion ? activeSpeedRegion.speed : 1;
-					if (Math.abs(media.playbackRate - playbackRate) > 0.0001) {
-						media.playbackRate = playbackRate;
-					}
-
-					if (!media.paused && !media.ended) {
-						rafId = requestAnimationFrame(tick);
-					} else {
-						cleanup();
-						resolve();
-					}
-				};
-
-				media.addEventListener("error", onError, { once: true });
-				media.addEventListener("ended", onEnded, { once: true });
-				rafId = requestAnimationFrame(tick);
-			});
-		} finally {
-			if (rafId !== null) {
-				cancelAnimationFrame(rafId);
-			}
-			media.pause();
-			if (recorder && recorder.state !== "inactive") {
-				recorder.stop();
-			}
-			destinationNode.stream.getTracks().forEach((track) => track.stop());
-			sourceNode.disconnect();
-			destinationNode.disconnect();
-			await audioContext.close();
-			media.src = "";
-			media.load();
+			audioConfig = await demuxer.getDecoderConfig("audio");
+		} catch {
+			console.warn("[AudioProcessor] No audio track found, skipping");
+			return;
 		}
 
-		if (!recordedBlobPromise) {
-			// Either an early return fired or startAudioRecording set this before playback
-			// resolved. Reaching here means that broke; fail loud rather than return silence.
-			throw new Error("Audio recorder finished without assigning recordedBlobPromise");
+		const codecCheck = await AudioDecoder.isConfigSupported(audioConfig);
+		if (!codecCheck.supported) {
+			console.warn("[AudioProcessor] Audio codec not supported:", audioConfig.codec);
+			return;
 		}
-		const recordedBlob = await recordedBlobPromise;
-		if (this.cancelled) {
-			throw new Error("Export cancelled");
+
+		const sourcePlanes = await this.decodeAllAudioPlanes(
+			demuxer,
+			audioConfig,
+			validatedDurationSec,
+		);
+		if (this.cancelled || !sourcePlanes || sourcePlanes[0].length === 0) {
+			return;
 		}
-		return recordedBlob;
+
+		const sampleRate = audioConfig.sampleRate || 48000;
+		const segments = splitKeptSegmentsBySpeed(
+			computeKeptSegments(validatedDurationSec, sortedTrims),
+			sortedSpeedRegions,
+		);
+		const timelineDurationSec = segments.reduce(
+			(sum, segment) => sum + (segment.endSec - segment.startSec) / segment.speed,
+			0,
+		);
+		const targetLength = Math.max(1, Math.round(timelineDurationSec * sampleRate));
+
+		const stretched = sourcePlanes.map(() => new Float32Array(targetLength));
+		let writeOffset = 0;
+
+		for (const segment of segments) {
+			if (this.cancelled) return;
+
+			const from = Math.max(0, Math.round(segment.startSec * sampleRate));
+			const to = Math.min(sourcePlanes[0].length, Math.round(segment.endSec * sampleRate));
+			const segmentLength = Math.max(0, to - from);
+			if (segmentLength === 0) continue;
+
+			const slotLength = Math.max(1, Math.round(segmentLength / segment.speed));
+			const maxSlot = Math.min(slotLength, targetLength - writeOffset);
+			if (maxSlot <= 0) break;
+
+			for (let channel = 0; channel < sourcePlanes.length; channel++) {
+				const slice = sourcePlanes[channel].subarray(from, to);
+				const rendered =
+					Math.abs(segment.speed - 1) <= SPEED_EPSILON
+						? slice
+						: wsolaTimeStretch(slice, segment.speed);
+				stretched[channel].set(rendered.subarray(0, maxSlot), writeOffset);
+			}
+
+			writeOffset += maxSlot;
+		}
+
+		await this.encodePlanarAudio(stretched, sampleRate, muxer, exportCodec);
 	}
 
-	// Demux the rendered speed-adjusted blob and feed its chunks into the MP4 muxer.
-	private async muxRenderedAudioBlob(
-		blob: Blob,
-		muxer: VideoMuxer,
-		exportCodec: ExportAudioCodec,
-	): Promise<void> {
-		if (this.cancelled) return;
+	/** Decodes the whole audio track into planar channel buffers. */
+	private async decodeAllAudioPlanes(
+		demuxer: WebDemuxer,
+		audioConfig: AudioDecoderConfig,
+		durationSec: number,
+	): Promise<Float32Array[] | null> {
+		const sampleRate = audioConfig.sampleRate || 48000;
+		const channelCount = audioConfig.numberOfChannels || 2;
+		const maxFrames = Math.max(1, Math.ceil((durationSec + 1) * sampleRate));
+		const planes = Array.from({ length: channelCount }, () => new Float32Array(maxFrames));
+		let writtenFrames = 0;
+		let decodeError: Error | null = null;
 
-		const file = new File([blob], "speed-audio.webm", { type: blob.type || "audio/webm" });
-		const wasmUrl = new URL("./wasm/web-demuxer.wasm", window.location.href).href;
-		const demuxer = new WebDemuxer({ wasmFilePath: wasmUrl });
+		const decoder = new AudioDecoder({
+			output: (data: AudioData) => {
+				const frameCount = data.numberOfFrames;
+				const frameChannels = data.numberOfChannels;
+				if (writtenFrames + frameCount > maxFrames) {
+					data.close();
+					return;
+				}
+				const scratch = new Float32Array(frameCount);
+				for (let channel = 0; channel < channelCount; channel++) {
+					const sourceChannel = Math.min(channel, frameChannels - 1);
+					data.copyTo(scratch, { format: "f32-planar", planeIndex: sourceChannel });
+					planes[channel].set(scratch, writtenFrames);
+				}
+				writtenFrames += frameCount;
+				data.close();
+			},
+			error: (e: DOMException) => {
+				console.error("[AudioProcessor] Decode error:", e);
+				decodeError = new Error(`Audio decoder error: ${e.message}`);
+			},
+		});
+		decoder.configure(audioConfig);
 
+		const reader = demuxer.read("audio", 0, durationSec + 0.5).getReader();
 		try {
-			await demuxer.load(file);
-			await this.processTrimOnlyAudio(demuxer, muxer, [], undefined, exportCodec);
+			while (!this.cancelled && !decodeError) {
+				const { done, value: chunk } = await reader.read();
+				if (done || !chunk) break;
+				decoder.decode(chunk);
+				while (decoder.decodeQueueSize > DECODE_BACKPRESSURE_LIMIT && !this.cancelled) {
+					await new Promise((resolve) => setTimeout(resolve, 1));
+				}
+			}
 		} finally {
 			try {
-				demuxer.destroy();
+				await reader.cancel();
 			} catch {
-				/* ignore */
+				/* reader already closed */
 			}
 		}
+
+		if (decoder.state === "configured") {
+			await decoder.flush();
+			decoder.close();
+		}
+
+		if (decodeError) throw decodeError;
+		if (writtenFrames === 0) return null;
+		return planes.map((plane) => plane.subarray(0, writtenFrames));
 	}
 
-	private startAudioRecording(stream: MediaStream): {
-		recorder: MediaRecorder;
-		recordedBlobPromise: Promise<Blob>;
-	} {
-		const mimeType = this.getSupportedAudioMimeType();
-		const options: MediaRecorderOptions = {
-			audioBitsPerSecond: AUDIO_BITRATE,
-			...(mimeType ? { mimeType } : {}),
+	/** Downmixes, encodes and muxes a planar timeline buffer. */
+	private async encodePlanarAudio(
+		planes: Float32Array[],
+		sampleRate: number,
+		muxer: VideoMuxer,
+		exportCodec?: ExportAudioCodec,
+	): Promise<void> {
+		const sourceChannels = planes.length;
+		const selectedCodec =
+			exportCodec ?? (await AudioProcessor.selectSupportedExportCodec(sampleRate, sourceChannels));
+		if (!selectedCodec) {
+			console.warn("[AudioProcessor] No supported audio export codec, skipping audio");
+			return;
+		}
+
+		const outputChannels = selectedCodec.numberOfChannels || sourceChannels;
+		const outputSampleRate = selectedCodec.sampleRate || sampleRate;
+		if (outputSampleRate !== sampleRate) {
+			console.warn("[AudioProcessor] Sample rate conversion not supported on this path, skipping");
+			return;
+		}
+
+		const encodeConfig: AudioEncoderConfig = {
+			codec: selectedCodec.encoderCodec,
+			sampleRate: outputSampleRate,
+			numberOfChannels: outputChannels,
+			bitrate: AUDIO_BITRATE,
 		};
 
-		const recorder = new MediaRecorder(stream, options);
-		const chunks: Blob[] = [];
+		const encodeSupport = await AudioEncoder.isConfigSupported(encodeConfig);
+		if (!encodeSupport.supported) {
+			console.warn(
+				`[AudioProcessor] ${selectedCodec.label} encoding not supported, skipping audio`,
+			);
+			return;
+		}
 
-		const recordedBlobPromise = new Promise<Blob>((resolve, reject) => {
-			recorder.ondataavailable = (event: BlobEvent) => {
-				if (event.data && event.data.size > 0) {
-					chunks.push(event.data);
-				}
-			};
-			recorder.onerror = () => {
-				reject(new Error("MediaRecorder failed while capturing speed-adjusted audio"));
-			};
-			recorder.onstop = () => {
-				const type = mimeType || chunks[0]?.type || "audio/webm";
-				resolve(new Blob(chunks, { type }));
-			};
+		let encodeError: Error | null = null;
+		let muxError: Error | null = null;
+		let muxChain: Promise<void> = Promise.resolve();
+
+		const encoder = new AudioEncoder({
+			output: (chunk: EncodedAudioChunk, meta?: EncodedAudioChunkMetadata) => {
+				muxChain = muxChain
+					.then(() => muxer.addAudioChunk(chunk, meta))
+					.catch((e) => {
+						muxError = muxError ?? (e instanceof Error ? e : new Error(String(e)));
+					});
+			},
+			error: (e: DOMException) => {
+				console.error("[AudioProcessor] Encode error:", e);
+				encodeError = new Error(`Audio encoder error: ${e.message}`);
+			},
 		});
+		encoder.configure(encodeConfig);
 
-		recorder.start();
-		return { recorder, recordedBlobPromise };
-	}
+		const totalFrames = planes[0].length;
+		const blockSize = 1024;
+		for (
+			let offset = 0;
+			offset < totalFrames && !this.cancelled && !encodeError;
+			offset += blockSize
+		) {
+			const frameCount = Math.min(blockSize, totalFrames - offset);
+			const blockPlanes = planes.map((plane) => plane.subarray(offset, offset + frameCount));
+			const mixed = downmixPlanarChannelsForExport(blockPlanes, outputChannels);
 
-	private getSupportedAudioMimeType(): string | undefined {
-		const candidates = ["audio/webm;codecs=opus", "audio/webm"];
-		for (const candidate of candidates) {
-			if (MediaRecorder.isTypeSupported(candidate)) {
-				return candidate;
+			const audioData = new AudioData({
+				format: "f32-planar",
+				sampleRate: outputSampleRate,
+				numberOfFrames: frameCount,
+				numberOfChannels: outputChannels,
+				timestamp: Math.round((offset / sampleRate) * 1_000_000),
+				data: mixed.buffer instanceof ArrayBuffer ? mixed.buffer : mixed.slice().buffer,
+			});
+			encoder.encode(audioData);
+			audioData.close();
+
+			while (encoder.encodeQueueSize > DECODE_BACKPRESSURE_LIMIT && !this.cancelled) {
+				await new Promise((resolve) => setTimeout(resolve, 1));
 			}
 		}
-		return undefined;
-	}
 
-	private waitForLoadedMetadata(media: HTMLMediaElement): Promise<void> {
-		if (Number.isFinite(media.duration) && media.readyState >= HTMLMediaElement.HAVE_METADATA) {
-			return Promise.resolve();
+		if (encoder.state === "configured") {
+			await encoder.flush();
+			encoder.close();
 		}
+		await muxChain;
 
-		return new Promise<void>((resolve, reject) => {
-			const onLoaded = () => {
-				cleanup();
-				resolve();
-			};
-			const onError = () => {
-				cleanup();
-				reject(new Error("Failed to load media metadata for speed-adjusted audio"));
-			};
-			const cleanup = () => {
-				media.removeEventListener("loadedmetadata", onLoaded);
-				media.removeEventListener("error", onError);
-			};
-
-			media.addEventListener("loadedmetadata", onLoaded);
-			media.addEventListener("error", onError, { once: true });
-		});
-	}
-
-	private seekTo(media: HTMLMediaElement, targetSec: number): Promise<void> {
-		if (Math.abs(media.currentTime - targetSec) < 0.0001) {
-			return Promise.resolve();
-		}
-
-		return new Promise<void>((resolve, reject) => {
-			const onSeeked = () => {
-				cleanup();
-				resolve();
-			};
-			const onError = () => {
-				cleanup();
-				reject(new Error("Failed to seek media for speed-adjusted audio"));
-			};
-			const cleanup = () => {
-				media.removeEventListener("seeked", onSeeked);
-				media.removeEventListener("error", onError);
-			};
-
-			media.addEventListener("seeked", onSeeked, { once: true });
-			media.addEventListener("error", onError, { once: true });
-			media.currentTime = targetSec;
-		});
-	}
-
-	private findActiveTrimRegion(
-		currentTimeMs: number,
-		trimRegions: TrimRegion[],
-	): TrimRegion | null {
-		return (
-			trimRegions.find(
-				(region) => currentTimeMs >= region.startMs && currentTimeMs < region.endMs,
-			) || null
-		);
-	}
-
-	private findActiveSpeedRegion(
-		currentTimeMs: number,
-		speedRegions: SpeedRegion[],
-	): SpeedRegion | null {
-		return (
-			speedRegions.find(
-				(region) => currentTimeMs >= region.startMs && currentTimeMs < region.endMs,
-			) || null
-		);
+		if (encodeError) throw encodeError;
+		if (muxError) throw muxError;
 	}
 
 	private cloneForEncoding(

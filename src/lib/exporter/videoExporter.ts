@@ -12,13 +12,15 @@ import type { CursorRecordingData } from "@/native/contracts";
 import { getPlatform } from "@/utils/platformUtils";
 import { AudioProcessor } from "./audioEncoder";
 import { FrameRenderer } from "./frameRenderer";
-import { VideoMuxer } from "./muxer";
+import { type ExportStreamWriter, VideoMuxer } from "./muxer";
 import { StreamingVideoDecoder } from "./streamingDecoder";
 import { TimestampedVideoFrameQueue } from "./timestampedVideoFrameQueue";
+import { computeKeptSegments, getTrimRemuxBlockers, remuxTrimmedMp4 } from "./trimRemux";
 import type { ExportConfig, ExportProgress, ExportResult } from "./types";
 
 const ENCODER_STALL_TIMEOUT_MS = 15_000;
 const ENCODER_FLUSH_TIMEOUT_MS = 20_000;
+const MIN_EXPORT_FRAME_RATE = 10;
 
 export interface VideoExporterConfig extends ExportConfig {
 	videoUrl: string;
@@ -53,6 +55,14 @@ export interface VideoExporterConfig extends ExportConfig {
 	previewHeight?: number;
 	cursorTelemetry?: import("@/components/video-editor/types").CursorTelemetryPoint[];
 	cursorClickTimestamps?: number[];
+	/** Which encoder to try first; "auto" keeps the platform default order. */
+	encoderPreference?: EncoderPreference;
+	/**
+	 * When set, the MP4 is written to disk as it is muxed instead of being returned
+	 * as a Blob. The stream is opened lazily on the first write and closed on
+	 * success (kept) or failure/cancel (partial file discarded).
+	 */
+	exportStreamWriter?: ExportStreamWriter | null;
 	onProgress?: (progress: ExportProgress) => void;
 }
 
@@ -74,6 +84,57 @@ function hasActiveSpeedRegions(regions?: SpeedRegion[]) {
 
 function hasNativeCursorOverlay(config: VideoExporterConfig) {
 	return (config.cursorScale ?? 0) > 0;
+}
+
+export type EncoderPreference = "auto" | "hardware" | "software";
+
+const DEFAULT_VIDEO_CODECS: Record<"mp4" | "webm", string> = {
+	mp4: "avc1.640033",
+	webm: "vp09.00.10.08",
+};
+
+/** Codec string for the output container, unless one was explicitly requested. */
+export function resolveVideoCodec(container: "mp4" | "webm", requestedCodec?: string) {
+	return requestedCodec || DEFAULT_VIDEO_CODECS[container];
+}
+
+/**
+ * Ordered encoder attempts. On Windows the software encoder is tried first by
+ * default (hardware drivers there are the common source of memory blowups and
+ * stalls); everywhere else hardware goes first. An explicit user preference
+ * moves that option to the front but keeps the other as a fallback.
+ */
+export function resolveEncoderPreferences(
+	userAgent: string,
+	preference: EncoderPreference = "auto",
+): HardwareAcceleration[] {
+	const isWindows = /\bWindows\b/i.test(userAgent);
+	const defaultOrder: HardwareAcceleration[] = isWindows
+		? ["prefer-software", "prefer-hardware"]
+		: ["prefer-hardware", "prefer-software"];
+
+	if (preference === "hardware") {
+		return ["prefer-hardware", ...defaultOrder.filter((option) => option !== "prefer-hardware")];
+	}
+	if (preference === "software") {
+		return ["prefer-software", ...defaultOrder.filter((option) => option !== "prefer-software")];
+	}
+	return defaultOrder;
+}
+
+/**
+ * The configured frame rate is an upper bound: encoding at 60 fps when the source
+ * only has 30 fps duplicates every frame and doubles decode/render/encode work
+ * without adding detail. Never go below MIN_EXPORT_FRAME_RATE so a bogus source
+ * frame rate cannot produce a slideshow.
+ */
+export function resolveExportFrameRate(requestedFrameRate: number, sourceFrameRate: number) {
+	const requested =
+		Number.isFinite(requestedFrameRate) && requestedFrameRate > 0 ? requestedFrameRate : 60;
+	const source =
+		Number.isFinite(sourceFrameRate) && sourceFrameRate > 0 ? sourceFrameRate : requested;
+
+	return Math.min(requested, Math.max(MIN_EXPORT_FRAME_RATE, source));
 }
 
 function isDefaultCrop(cropRegion: CropRegion) {
@@ -136,6 +197,30 @@ function isMp4Source(videoUrl: string, blob: Blob) {
 	}
 }
 
+/** Whether the source file can be copied verbatim into the requested container. */
+export function isSourceContainerMatch(
+	videoUrl: string,
+	blob: Pick<Blob, "type">,
+	container: "mp4" | "webm",
+) {
+	const type = blob.type.toLowerCase();
+	if (container === "webm") {
+		if (type.includes("webm")) return true;
+	} else if (type.includes("mp4")) {
+		return true;
+	}
+
+	try {
+		const path = new URL(videoUrl, "file:///").pathname.toLowerCase();
+		return path.endsWith(container === "webm" ? ".webm" : ".mp4");
+	} catch {
+		return videoUrl
+			.toLowerCase()
+			.split(/[?#]/, 1)[0]
+			.endsWith(container === "webm" ? ".webm" : ".mp4");
+	}
+}
+
 export class VideoExporter {
 	private config: VideoExporterConfig;
 	private streamingDecoder: StreamingVideoDecoder | null = null;
@@ -154,9 +239,12 @@ export class VideoExporter {
 	private chunkCount = 0;
 	private lastEncoderOutputAt = 0;
 	private fatalEncoderError: Error | null = null;
+	// Requested frame rate capped to the source's, resolved once metadata is loaded.
+	private effectiveFrameRate: number;
 
 	constructor(config: VideoExporterConfig) {
 		this.config = config;
+		this.effectiveFrameRate = config.frameRate;
 	}
 
 	async export(): Promise<ExportResult> {
@@ -209,6 +297,7 @@ export class VideoExporter {
 		this.cleanup();
 		this.cancelled = false;
 		this.fatalEncoderError = null;
+		this.exportStartedAt = Date.now();
 
 		try {
 			const platform = await getPlatform();
@@ -216,9 +305,19 @@ export class VideoExporter {
 			const streamingDecoder = new StreamingVideoDecoder();
 			this.streamingDecoder = streamingDecoder;
 			const videoInfo = await streamingDecoder.loadMetadata(this.config.videoUrl);
+			this.effectiveFrameRate = resolveExportFrameRate(this.config.frameRate, videoInfo.frameRate);
+			if (this.effectiveFrameRate !== this.config.frameRate) {
+				console.info(
+					`[VideoExporter] Exporting at ${this.effectiveFrameRate} fps (requested ${this.config.frameRate}, source ${videoInfo.frameRate})`,
+				);
+			}
 			const sourceCopyResult = await this.trySourceCopyFastPath(videoInfo);
 			if (sourceCopyResult) {
 				return sourceCopyResult;
+			}
+			const trimRemuxResult = await this.tryTrimRemux(videoInfo);
+			if (trimRemuxResult) {
+				return trimRemuxResult;
 			}
 
 			let webcamInfo: Awaited<ReturnType<StreamingVideoDecoder["loadMetadata"]>> | null = null;
@@ -270,26 +369,40 @@ export class VideoExporter {
 			await this.initializeEncoder(encoderPreference);
 
 			const sourceDemuxer = streamingDecoder.getDemuxer();
-			const audioExportCodec =
+			const container = this.config.container ?? "mp4";
+			let audioExportCodec =
 				videoInfo.hasAudio && sourceDemuxer
-					? await AudioProcessor.selectSupportedExportCodecForSource(sourceDemuxer)
+					? await AudioProcessor.selectSupportedExportCodecForSource(
+							sourceDemuxer,
+							container === "webm" ? "opus" : "aac",
+						)
 					: null;
+			// WebM can only carry Opus here; drop audio rather than let the muxer reject it.
+			if (container === "webm" && audioExportCodec && audioExportCodec.muxerCodec !== "opus") {
+				console.warn("[VideoExporter] WebM requires Opus audio, exporting video-only.");
+				audioExportCodec = null;
+			}
 			if (videoInfo.hasAudio && !audioExportCodec) {
 				console.warn("[VideoExporter] No supported audio export codec, exporting video-only.");
 			}
 
 			const hasAudio = Boolean(audioExportCodec);
-			const muxer = new VideoMuxer(this.config, hasAudio, audioExportCodec?.muxerCodec);
+			const muxer = new VideoMuxer(
+				this.config,
+				hasAudio,
+				audioExportCodec?.muxerCodec,
+				this.config.exportStreamWriter ?? null,
+			);
 			this.muxer = muxer;
 			await muxer.initialize();
 
 			const { totalFrames } = streamingDecoder.getExportMetrics(
-				this.config.frameRate,
+				this.effectiveFrameRate,
 				this.config.trimRegions,
 				this.config.speedRegions,
 			);
 
-			const frameDuration = 1_000_000 / this.config.frameRate;
+			const frameDuration = 1_000_000 / this.effectiveFrameRate;
 			let frameIndex = 0;
 			const maxEncodeQueue =
 				encoderPreference === "prefer-software"
@@ -303,7 +416,7 @@ export class VideoExporter {
 							const queue = webcamFrameQueue;
 							return webcamDecoder
 								.decodeAll(
-									this.config.frameRate,
+									this.effectiveFrameRate,
 									this.config.trimRegions,
 									this.config.speedRegions,
 									async (webcamFrame, _exportTimestampUs, webcamSourceTimestampMs) => {
@@ -333,7 +446,7 @@ export class VideoExporter {
 					: null;
 
 			await streamingDecoder.decodeAll(
-				this.config.frameRate,
+				this.effectiveFrameRate,
 				this.config.trimRegions,
 				this.config.speedRegions,
 				async (videoFrame, _exportTimestampUs, sourceTimestampMs) => {
@@ -412,6 +525,12 @@ export class VideoExporter {
 						exportFrame.close();
 						frameIndex++;
 
+						// Render + encode run on the main thread; yield now and then so the
+						// progress dialog keeps repainting instead of freezing the window.
+						if (frameIndex % 4 === 0) {
+							await new Promise((resolve) => setTimeout(resolve, 0));
+						}
+
 						this.reportProgress({
 							currentFrame: frameIndex,
 							totalFrames,
@@ -481,13 +600,24 @@ export class VideoExporter {
 			}
 
 			const blob = await muxer.finalize();
-			return { success: true, blob, warnings: warnings.length > 0 ? warnings : undefined };
+			return {
+				success: true,
+				blob: blob ?? undefined,
+				warnings: warnings.length > 0 ? warnings : undefined,
+			};
 		} finally {
 			stopWebcamDecode = true;
 			webcamFrameQueue?.destroy();
 			webcamDecoder?.cancel();
 			if (webcamDecodePromise) {
 				await webcamDecodePromise.catch(() => undefined);
+			}
+
+			// Releases the export stream on failure/cancel; a finalized muxer is a no-op.
+			const muxer = this.muxer;
+			this.muxer = null;
+			if (muxer) {
+				await muxer.cancel().catch(() => undefined);
 			}
 		}
 	}
@@ -533,7 +663,7 @@ export class VideoExporter {
 
 							const metadata: EncodedVideoChunkMetadata = {
 								decoderConfig: {
-									codec: this.config.codec || "avc1.640033",
+									codec: this.getVideoCodec(),
 									codedWidth: this.config.width,
 									codedHeight: this.config.height,
 									description: this.videoDescription,
@@ -563,11 +693,11 @@ export class VideoExporter {
 		});
 
 		const encoderConfig: VideoEncoderConfig = {
-			codec: this.config.codec || "avc1.640033",
+			codec: this.getVideoCodec(),
 			width: this.config.width,
 			height: this.config.height,
 			bitrate: this.config.bitrate,
-			framerate: this.config.frameRate,
+			framerate: this.effectiveFrameRate,
 			latencyMode: "quality",
 			bitrateMode: "variable",
 			hardwareAcceleration,
@@ -590,6 +720,7 @@ export class VideoExporter {
 
 	cancel(): void {
 		this.cancelled = true;
+		this.cancelActiveRemux?.();
 		if (this.streamingDecoder) {
 			this.streamingDecoder.cancel();
 		}
@@ -598,6 +729,10 @@ export class VideoExporter {
 		}
 		if (this.audioProcessor) {
 			this.audioProcessor.cancel();
+		}
+		if (this.muxer) {
+			void this.muxer.cancel().catch(() => undefined);
+			this.muxer = null;
 		}
 		this.cleanup();
 	}
@@ -652,11 +787,13 @@ export class VideoExporter {
 		this.fatalEncoderError = null;
 	}
 
+	private getVideoCodec(): string {
+		return resolveVideoCodec(this.config.container ?? "mp4", this.config.codec);
+	}
+
 	private getEncoderPreferences(): HardwareAcceleration[] {
-		if (typeof navigator !== "undefined" && /\bWindows\b/i.test(navigator.userAgent)) {
-			return ["prefer-software", "prefer-hardware"];
-		}
-		return ["prefer-hardware", "prefer-software"];
+		const userAgent = typeof navigator !== "undefined" ? navigator.userAgent : "";
+		return resolveEncoderPreferences(userAgent, this.config.encoderPreference);
 	}
 
 	private async trySourceCopyFastPath(videoInfo: { width: number; height: number }) {
@@ -671,9 +808,10 @@ export class VideoExporter {
 		}
 
 		const sourceBlob = await this.loadSourceBlob();
-		if (!sourceBlob || !isMp4Source(this.config.videoUrl, sourceBlob)) {
+		const container = this.config.container ?? "mp4";
+		if (!sourceBlob || !isSourceContainerMatch(this.config.videoUrl, sourceBlob, container)) {
 			console.info("[VideoExporter] source-copy fast path disabled", {
-				blockers: ["source is not a readable MP4"],
+				blockers: [`source is not a readable ${container.toUpperCase()}`],
 				source: videoInfo,
 			});
 			return null;
@@ -695,10 +833,89 @@ export class VideoExporter {
 			bytes: sourceBlob.size,
 		});
 
+		const fallbackType = container === "webm" ? "video/webm" : "video/mp4";
 		return {
 			success: true,
-			blob: sourceBlob.type ? sourceBlob : new Blob([sourceBlob], { type: "video/mp4" }),
+			blob: sourceBlob.type ? sourceBlob : new Blob([sourceBlob], { type: fallbackType }),
 		} satisfies ExportResult;
+	}
+
+	/**
+	 * Pure-cut export: when the timeline only removes time ranges and nothing else
+	 * changes visually, copy the encoded packets of the single kept range instead of
+	 * decoding and re-encoding every frame. Returns null when it does not apply.
+	 */
+	private async tryTrimRemux(videoInfo: {
+		width: number;
+		height: number;
+		duration: number;
+	}): Promise<ExportResult | null> {
+		const blockers = getTrimRemuxBlockers(this.config, videoInfo);
+		if ((this.config.container ?? "mp4") !== "mp4") {
+			blockers.push("trim remux only writes MP4");
+		}
+		if (blockers.length > 0) {
+			return null;
+		}
+
+		const segments = computeKeptSegments(videoInfo.duration, this.config.trimRegions);
+		if (segments.length !== 1) {
+			return null;
+		}
+
+		const sourceBlob = await this.loadSourceBlob();
+		if (!sourceBlob || !isMp4Source(this.config.videoUrl, sourceBlob)) {
+			return null;
+		}
+		if (this.cancelled) {
+			return { success: false, error: "Export cancelled" };
+		}
+
+		const { startSec, endSec } = segments[0];
+		if (endSec - startSec <= SOURCE_COPY_EPSILON) {
+			return null;
+		}
+
+		const totalFrames = Math.max(1, Math.round((endSec - startSec) * this.effectiveFrameRate));
+		console.info("[VideoExporter] trying trim-only remux", { startSec, endSec });
+
+		const remuxed = await remuxTrimmedMp4({
+			sourceBlob,
+			startSec,
+			endSec,
+			streamWriter: this.config.exportStreamWriter,
+			isCancelled: () => this.cancelled,
+			registerCancel: (cancel) => {
+				this.cancelActiveRemux = cancel;
+			},
+			onProgress: (progress) => {
+				const currentFrame = Math.min(totalFrames, Math.round(progress * totalFrames));
+				this.reportProgress({
+					currentFrame,
+					totalFrames,
+					percentage: progress * 100,
+					estimatedTimeRemaining: 0,
+				});
+			},
+		}).finally(() => {
+			this.cancelActiveRemux = null;
+		});
+
+		if (!remuxed) {
+			console.info("[VideoExporter] trim-only remux not applicable, falling back to re-encode");
+			return null;
+		}
+
+		this.reportProgress({
+			currentFrame: totalFrames,
+			totalFrames,
+			percentage: 100,
+			estimatedTimeRemaining: 0,
+			phase: "finalizing",
+		});
+		console.info("[VideoExporter] trim-only remux completed");
+
+		return { success: true, blob: remuxed.blob ?? undefined };
 	}
 
 	private async loadSourceBlob() {
@@ -723,8 +940,31 @@ export class VideoExporter {
 		return response.blob();
 	}
 
+	private exportStartedAt = 0;
+	private cancelActiveRemux: (() => void) | null = null;
+
+	/**
+	 * Estimates the remaining export time from the average frame throughput so far.
+	 * Returns 0 while there is not enough signal yet (first couple of seconds).
+	 */
+	private estimateRemainingSeconds(currentFrame: number, totalFrames: number): number {
+		if (!this.exportStartedAt || currentFrame <= 0 || totalFrames <= currentFrame) {
+			return 0;
+		}
+		const elapsedSec = (Date.now() - this.exportStartedAt) / 1000;
+		if (elapsedSec < 2) {
+			return 0;
+		}
+		const secondsPerFrame = elapsedSec / currentFrame;
+		return Math.max(0, Math.round(secondsPerFrame * (totalFrames - currentFrame)));
+	}
+
 	private reportProgress(progress: ExportProgress): void {
-		this.config.onProgress?.(progress);
+		const estimatedTimeRemaining =
+			progress.phase === "finalizing"
+				? 0
+				: this.estimateRemainingSeconds(progress.currentFrame, progress.totalFrames);
+		this.config.onProgress?.({ ...progress, estimatedTimeRemaining });
 	}
 
 	private withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {

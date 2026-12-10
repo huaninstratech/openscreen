@@ -20,6 +20,7 @@
 		"status": "Статус",
 		"format": "Формат",
 		"frames": "Кадры",
+		"timeRemaining": "About {{time}} remaining",
 		"cancelExport": "Отменить экспорт",
 		"savedSuccessfully": "{{format}} успешно сохранён!"
 	},

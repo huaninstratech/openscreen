@@ -20,6 +20,7 @@
 		"status": "Durum",
 		"format": "Biçim",
 		"frames": "Kareler",
+		"timeRemaining": "About {{time}} remaining",
 		"cancelExport": "Dışa Aktarımı İptal Et",
 		"savedSuccessfully": "{{format}} başarıyla kaydedildi!"
 	},

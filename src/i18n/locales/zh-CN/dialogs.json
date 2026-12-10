@@ -20,6 +20,7 @@
 		"status": "状态",
 		"format": "格式",
 		"frames": "帧",
+		"timeRemaining": "剩余约 {{time}}",
 		"cancelExport": "取消导出",
 		"savedSuccessfully": "{{format}} 保存成功！"
 	},

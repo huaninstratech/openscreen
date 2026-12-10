@@ -20,6 +20,7 @@
 		"status": "Estado",
 		"format": "Formato",
 		"frames": "Cuadros",
+		"timeRemaining": "About {{time}} remaining",
 		"cancelExport": "Cancelar exportación",
 		"savedSuccessfully": "¡{{format}} guardado exitosamente!"
 	},

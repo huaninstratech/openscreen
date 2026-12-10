@@ -20,6 +20,7 @@
 		"status": "ステータス",
 		"format": "フォーマット",
 		"frames": "フレーム",
+		"timeRemaining": "About {{time}} remaining",
 		"cancelExport": "エクスポートをキャンセル",
 		"savedSuccessfully": "{{format}}を正常に保存しました！"
 	},

@@ -20,6 +20,7 @@
 		"status": "Status",
 		"format": "Format",
 		"frames": "Frames",
+		"timeRemaining": "About {{time}} remaining",
 		"cancelExport": "Cancel Export",
 		"savedSuccessfully": "{{format}} saved successfully!"
 	},

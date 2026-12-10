@@ -82,6 +82,7 @@
 	},
 	"exportFormat": {
 		"mp4": "MP4",
+		"webm": "WebM",
 		"gif": "GIF",
 		"mp4Video": "MP4 비디오",
 		"mp4Description": "고화질 비디오 파일",
@@ -93,6 +94,12 @@
 		"low": "720p",
 		"medium": "1080p",
 		"high": "Source"
+	},
+	"exportEncoder": {
+		"title": "Encoder",
+		"auto": "Auto",
+		"hardware": "GPU",
+		"software": "CPU"
 	},
 	"gifSettings": {
 		"frameRate": "GIF 프레임 속도",

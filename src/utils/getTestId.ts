@@ -3,7 +3,8 @@ export type TestId =
 	| "export-button"
 	| "export-panel-button"
 	| "gif-format-button"
-	| "mp4-format-button";
+	| "mp4-format-button"
+	| "webm-format-button";
 
 export function getTestId(testId: TestId) {
 	return `testId-${testId}`;

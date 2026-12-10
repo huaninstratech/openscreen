@@ -191,6 +191,29 @@ interface Window {
 			message?: string;
 			error?: string;
 		}>;
+		openExportStream: (filePath: string) => Promise<{
+			success: boolean;
+			streamId?: number;
+			path?: string;
+			message?: string;
+			error?: string;
+		}>;
+		writeExportStream: (
+			streamId: number,
+			position: number,
+			data: Uint8Array,
+		) => Promise<{ success: boolean; message?: string; error?: string }>;
+		closeExportStream: (
+			streamId: number,
+			success: boolean,
+			finalSize?: number,
+		) => Promise<{
+			success: boolean;
+			path?: string;
+			discarded?: boolean;
+			message?: string;
+			error?: string;
+		}>;
 		openVideoFilePicker: () => Promise<{ success: boolean; path?: string; canceled?: boolean }>;
 		setCurrentVideoPath: (path: string) => Promise<{ success: boolean }>;
 		setCurrentRecordingSession: (

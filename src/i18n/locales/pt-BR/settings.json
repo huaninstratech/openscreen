@@ -80,6 +80,7 @@
 	},
 	"exportFormat": {
 		"mp4": "MP4",
+		"webm": "WebM",
 		"gif": "GIF",
 		"mp4Video": "Vídeo MP4",
 		"mp4Description": "Arquivo de vídeo de alta qualidade",
@@ -91,6 +92,12 @@
 		"low": "Baixa",
 		"medium": "Média",
 		"high": "Alta"
+	},
+	"exportEncoder": {
+		"title": "Encoder",
+		"auto": "Auto",
+		"hardware": "GPU",
+		"software": "CPU"
 	},
 	"gifSettings": {
 		"frameRate": "Taxa de Quadros do GIF",

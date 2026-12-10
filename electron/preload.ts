@@ -146,6 +146,15 @@ contextBridge.exposeInMainWorld("electronAPI", {
 	writeExportToPath: (videoData: ArrayBuffer, filePath: string) => {
 		return ipcRenderer.invoke("write-export-to-path", videoData, filePath);
 	},
+	openExportStream: (filePath: string) => {
+		return ipcRenderer.invoke("open-export-stream", filePath);
+	},
+	writeExportStream: (streamId: number, position: number, data: Uint8Array) => {
+		return ipcRenderer.invoke("write-export-stream", streamId, position, data);
+	},
+	closeExportStream: (streamId: number, success: boolean, finalSize?: number) => {
+		return ipcRenderer.invoke("close-export-stream", streamId, success, finalSize);
+	},
 	openVideoFilePicker: () => {
 		return ipcRenderer.invoke("open-video-file-picker");
 	},

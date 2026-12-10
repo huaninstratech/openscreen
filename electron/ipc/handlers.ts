@@ -1,6 +1,7 @@
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { constants as fsConstants } from "node:fs";
+import type { FileHandle } from "node:fs/promises";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -2368,9 +2369,12 @@ export function registerIpcHandlers(
 	ipcMain.handle("pick-export-save-path", async (_, fileName: string, exportFolder?: string) => {
 		try {
 			const isGif = fileName.toLowerCase().endsWith(".gif");
+			const isWebm = fileName.toLowerCase().endsWith(".webm");
 			const filters = isGif
 				? [{ name: mainT("dialogs", "fileDialogs.gifImage"), extensions: ["gif"] }]
-				: [{ name: mainT("dialogs", "fileDialogs.mp4Video"), extensions: ["mp4"] }];
+				: isWebm
+					? [{ name: "WebM", extensions: ["webm"] }]
+					: [{ name: mainT("dialogs", "fileDialogs.mp4Video"), extensions: ["mp4"] }];
 
 			// Prefer the user's last export folder if it still exists, else ~/Downloads.
 			// Validate here because the renderer can't stat the filesystem.
@@ -2424,7 +2428,7 @@ export function registerIpcHandlers(
 				return { success: false, message: "Invalid path" };
 			}
 			const lower = filePath.toLowerCase();
-			if (!lower.endsWith(".mp4") && !lower.endsWith(".gif")) {
+			if (!lower.endsWith(".mp4") && !lower.endsWith(".webm") && !lower.endsWith(".gif")) {
 				return { success: false, message: "Invalid file type" };
 			}
 
@@ -2446,6 +2450,86 @@ export function registerIpcHandlers(
 			};
 		}
 	});
+
+	// Streaming export: the renderer muxes straight to disk in positional writes so
+	// large exports never have to be buffered in memory twice.
+	const exportStreams = new Map<number, { handle: FileHandle; filePath: string }>();
+	let nextExportStreamId = 1;
+
+	const resolveExportStreamPath = (filePath: string) => {
+		if (typeof filePath !== "string" || !path.isAbsolute(filePath)) {
+			return { error: "Invalid path" } as const;
+		}
+		const lower = filePath.toLowerCase();
+		if (!lower.endsWith(".mp4") && !lower.endsWith(".webm") && !lower.endsWith(".gif")) {
+			return { error: "Invalid file type" } as const;
+		}
+		return { filePath: path.normalize(filePath) } as const;
+	};
+
+	ipcMain.handle("open-export-stream", async (_, filePath: string) => {
+		try {
+			const resolved = resolveExportStreamPath(filePath);
+			if ("error" in resolved) {
+				return { success: false, message: resolved.error };
+			}
+
+			await fs.mkdir(path.dirname(resolved.filePath), { recursive: true });
+			const handle = await fs.open(resolved.filePath, "w+");
+			const streamId = nextExportStreamId++;
+			exportStreams.set(streamId, { handle, filePath: resolved.filePath });
+			return { success: true, streamId, path: resolved.filePath };
+		} catch (error) {
+			console.error("Failed to open export stream:", error);
+			return { success: false, message: "Failed to open export stream", error: String(error) };
+		}
+	});
+
+	ipcMain.handle(
+		"write-export-stream",
+		async (_, streamId: number, position: number, data: Uint8Array) => {
+			const entry = exportStreams.get(streamId);
+			if (!entry) {
+				return { success: false, message: "Export stream is not open" };
+			}
+			try {
+				const buffer = Buffer.from(data.buffer, data.byteOffset, data.byteLength);
+				await entry.handle.write(buffer, 0, buffer.byteLength, position);
+				return { success: true };
+			} catch (error) {
+				console.error("Failed to write export stream:", error);
+				return { success: false, message: "Failed to write export stream", error: String(error) };
+			}
+		},
+	);
+
+	ipcMain.handle(
+		"close-export-stream",
+		async (_, streamId: number, success: boolean, finalSize?: number) => {
+			const entry = exportStreams.get(streamId);
+			if (!entry) {
+				return { success: false, message: "Export stream is not open" };
+			}
+			exportStreams.delete(streamId);
+			try {
+				if (success) {
+					if (typeof finalSize === "number" && finalSize > 0) {
+						// Positional writes can leave a stale tail from an aborted attempt.
+						await entry.handle.truncate(finalSize);
+					}
+					await entry.handle.close();
+					return { success: true, path: entry.filePath };
+				}
+
+				await entry.handle.close();
+				await fs.rm(entry.filePath, { force: true });
+				return { success: true, discarded: true };
+			} catch (error) {
+				console.error("Failed to close export stream:", error);
+				return { success: false, message: "Failed to close export stream", error: String(error) };
+			}
+		},
+	);
 
 	ipcMain.handle("open-video-file-picker", async () => {
 		try {

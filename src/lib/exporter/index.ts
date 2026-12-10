@@ -5,7 +5,11 @@ export {
 	calculateMp4ExportSettings,
 	type Mp4ExportSettings,
 } from "./mp4ExportSettings";
-export { VideoMuxer } from "./muxer";
+export {
+	type ExportStreamWrite,
+	type ExportStreamWriter,
+	VideoMuxer,
+} from "./muxer";
 export { StreamingVideoDecoder } from "./streamingDecoder";
 export type {
 	ExportConfig,
@@ -26,4 +30,4 @@ export {
 	VALID_GIF_FRAME_RATES,
 } from "./types";
 export { VideoFileDecoder } from "./videoDecoder";
-export { VideoExporter } from "./videoExporter";
+export { type EncoderPreference, VideoExporter } from "./videoExporter";

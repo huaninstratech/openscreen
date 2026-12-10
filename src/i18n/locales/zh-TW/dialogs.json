@@ -20,6 +20,7 @@
 		"status": "狀態",
 		"format": "格式",
 		"frames": "影格",
+		"timeRemaining": "剩餘約 {{time}}",
 		"cancelExport": "取消匯出",
 		"savedSuccessfully": "{{format}} 儲存成功！"
 	},

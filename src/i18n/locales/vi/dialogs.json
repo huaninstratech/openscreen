@@ -20,6 +20,7 @@
 		"status": "Trạng thái",
 		"format": "Định dạng",
 		"frames": "Khung hình",
+		"timeRemaining": "Còn khoảng {{time}}",
 		"cancelExport": "Hủy xuất",
 		"savedSuccessfully": "Đã lưu {{format}} thành công!"
 	},

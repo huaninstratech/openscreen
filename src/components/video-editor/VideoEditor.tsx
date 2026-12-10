@@ -39,10 +39,12 @@ import {
 	calculateEffectiveSourceDimensions,
 	calculateMp4ExportSettings,
 	calculateOutputDimensions,
+	type EncoderPreference,
 	type ExportFormat,
 	type ExportProgress,
 	type ExportQuality,
 	type ExportSettings,
+	type ExportStreamWriter,
 	GIF_SIZE_PRESETS,
 	GifExporter,
 	type GifFrameRate,
@@ -240,6 +242,7 @@ export default function VideoEditor() {
 	const [exportQuality, setExportQuality] = useState<ExportQuality>(
 		DEFAULT_EXPORT_SETTINGS.quality,
 	);
+	const [exportEncoderPreference, setExportEncoderPreference] = useState<EncoderPreference>("auto");
 	const [exportFormat, setExportFormat] = useState<ExportFormat>(DEFAULT_EXPORT_SETTINGS.format);
 	const [gifFrameRate, setGifFrameRate] = useState<GifFrameRate>(DEFAULT_GIF_SETTINGS.frameRate);
 	const [gifLoop, setGifLoop] = useState(DEFAULT_GIF_SETTINGS.loop);
@@ -1839,7 +1842,8 @@ export default function VideoEditor() {
 			// Pick the save path before exporting, otherwise the save dialog can end up
 			// hidden behind other windows after a long-running export.
 			const isGifFormat = settings.format === "gif";
-			const targetFileName = `export-${Date.now()}.${isGifFormat ? "gif" : "mp4"}`;
+			const outputExtension = isGifFormat ? "gif" : settings.format === "webm" ? "webm" : "mp4";
+			const targetFileName = `export-${Date.now()}.${outputExtension}`;
 			const pickResult = await window.electronAPI.pickExportSavePath(
 				targetFileName,
 				getExportFolder(),
@@ -1976,6 +1980,39 @@ export default function VideoEditor() {
 						aspectRatioValue,
 					});
 
+					// Stream the muxed MP4 straight to the chosen path instead of buffering the
+					// whole file in memory. Reopens lazily so an encoder retry starts fresh.
+					let streamId: number | null = null;
+					let maxWrittenEnd = 0;
+					const exportStreamWriter: ExportStreamWriter = {
+						write: async ({ position, data }) => {
+							if (streamId === null) {
+								const opened = await window.electronAPI.openExportStream(targetPath);
+								if (!opened.success || opened.streamId === undefined) {
+									throw new Error(opened.message || "Failed to open export stream");
+								}
+								streamId = opened.streamId;
+								maxWrittenEnd = 0;
+							}
+							const written = await window.electronAPI.writeExportStream(streamId, position, data);
+							if (!written.success) {
+								throw new Error(written.message || "Failed to write export stream");
+							}
+							maxWrittenEnd = Math.max(maxWrittenEnd, position + data.byteLength);
+						},
+						close: async (success) => {
+							if (streamId === null) return;
+							const id = streamId;
+							streamId = null;
+							await window.electronAPI.closeExportStream(
+								id,
+								success,
+								success ? maxWrittenEnd : undefined,
+							);
+							maxWrittenEnd = 0;
+						},
+					};
+
 					const exporter = new VideoExporter({
 						videoUrl: videoPath,
 						webcamVideoUrl: webcamVideoPath || undefined,
@@ -1983,7 +2020,8 @@ export default function VideoEditor() {
 						height: exportHeight,
 						frameRate: 60,
 						bitrate,
-						codec: "avc1.640033",
+						codec: settings.format === "webm" ? "vp09.00.10.08" : "avc1.640033",
+						container: settings.format === "webm" ? "webm" : "mp4",
 						wallpaper,
 						zoomRegions,
 						trimRegions,
@@ -2013,6 +2051,8 @@ export default function VideoEditor() {
 						previewHeight,
 						cursorTelemetry,
 						cursorClickTimestamps,
+						encoderPreference: exportEncoderPreference,
+						exportStreamWriter,
 						onProgress: (progress: ExportProgress) => {
 							setExportProgress(progress);
 						},
@@ -2021,7 +2061,14 @@ export default function VideoEditor() {
 					exporterRef.current = exporter;
 					const result = await exporter.export();
 
-					if (result.success && result.blob) {
+					if (result.success && !result.blob) {
+						// The muxer already wrote the file to targetPath.
+						for (const warning of result.warnings ?? []) {
+							toast.warning(warning);
+						}
+						setUnsavedExport(null);
+						handleExportSaved("Video", targetPath);
+					} else if (result.success && result.blob) {
 						const arrayBuffer = await result.blob.arrayBuffer();
 
 						if (result.warnings) {
@@ -2036,7 +2083,7 @@ export default function VideoEditor() {
 							setUnsavedExport(null);
 							handleExportSaved("Video", saveResult.path);
 						} else {
-							setUnsavedExport({ arrayBuffer, fileName: targetFileName, format: "mp4" });
+							setUnsavedExport({ arrayBuffer, fileName: targetFileName, format: outputExtension });
 							const message = buildSaveDiagnosticMessage(
 								"Video",
 								saveResult.message || "Failed to save video",
@@ -2052,7 +2099,7 @@ export default function VideoEditor() {
 							width: exportWidth,
 							height: exportHeight,
 							frameRate: 60,
-							codec: "avc1.640033",
+							codec: settings.format === "webm" ? "vp09.00.10.08" : "avc1.640033",
 							bitrate,
 						});
 						setExportError(message);
@@ -2123,6 +2170,7 @@ export default function VideoEditor() {
 			cursorClickBounce,
 			cursorClipToBounds,
 			cursorTheme,
+			exportEncoderPreference,
 			t,
 		],
 	);
@@ -2161,7 +2209,7 @@ export default function VideoEditor() {
 
 		const settings: ExportSettings = {
 			format: exportFormat,
-			quality: exportFormat === "mp4" ? exportQuality : undefined,
+			quality: exportFormat !== "gif" ? exportQuality : undefined,
 			gifConfig:
 				exportFormat === "gif"
 					? {
@@ -2753,6 +2801,8 @@ export default function VideoEditor() {
 										videoElement={videoPlaybackRef.current?.video || null}
 										exportQuality={exportQuality}
 										onExportQualityChange={setExportQuality}
+										exportEncoderPreference={exportEncoderPreference}
+										onExportEncoderPreferenceChange={setExportEncoderPreference}
 										exportFormat={exportFormat}
 										onExportFormatChange={setExportFormat}
 										gifFrameRate={gifFrameRate}

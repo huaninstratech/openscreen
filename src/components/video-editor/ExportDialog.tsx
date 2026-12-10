@@ -11,7 +11,7 @@ interface ExportDialogProps {
 	isExporting: boolean;
 	error: string | null;
 	onCancel?: () => void;
-	exportFormat?: "mp4" | "gif";
+	exportFormat?: "mp4" | "webm" | "gif";
 	exportedFilePath?: string;
 	onShowInFolder?: () => void;
 }
@@ -56,18 +56,25 @@ export function ExportDialog({
 
 	if (!isOpen) return null;
 
-	const formatLabel = exportFormat === "gif" ? "GIF" : "Video";
+	const formatLabel = exportFormat === "gif" ? "GIF" : exportFormat === "webm" ? "WebM" : "Video";
 
 	// Compiling phase: frames are done but the export is still finishing.
 	const isCompiling =
 		isExporting && progress && progress.percentage >= 100 && exportFormat === "gif";
 	const isFinalizing = progress?.phase === "finalizing";
 	const renderProgress = progress?.renderProgress;
+	const etaSeconds = progress?.estimatedTimeRemaining ?? 0;
+	const etaLabel =
+		!isCompiling && !isFinalizing && etaSeconds > 0
+			? etaSeconds >= 60
+				? `${Math.floor(etaSeconds / 60)}m ${Math.round(etaSeconds % 60)}s`
+				: `${Math.round(etaSeconds)}s`
+			: null;
 
 	const getStatusMessage = () => {
 		if (error) return t("export.tryAgain");
 		if (isCompiling || isFinalizing) {
-			if (exportFormat === "mp4") {
+			if (exportFormat !== "gif") {
 				return t("export.finalizingVideo");
 			}
 			if (renderProgress !== undefined && renderProgress > 0) {
@@ -80,7 +87,7 @@ export function ExportDialog({
 
 	const getTitle = () => {
 		if (error) return t("export.failed");
-		if (isFinalizing && exportFormat === "mp4") return t("export.finalizingVideoTitle");
+		if (isFinalizing && exportFormat !== "gif") return t("export.finalizingVideoTitle");
 		if (isCompiling || isFinalizing) return t("export.compilingGif");
 		return t("export.exportingFormat", { format: formatLabel });
 	};
@@ -228,7 +235,7 @@ export function ExportDialog({
 									{isCompiling || isFinalizing ? t("export.status") : t("export.format")}
 								</div>
 								<div className="text-slate-200 font-medium text-sm">
-									{isFinalizing && exportFormat === "mp4"
+									{isFinalizing && exportFormat !== "gif"
 										? t("export.finalizing")
 										: isCompiling || isFinalizing
 											? t("export.compilingStatus")
@@ -237,7 +244,7 @@ export function ExportDialog({
 							</div>
 							<div className="bg-white/5 rounded-xl p-3 border border-white/5">
 								<div className="text-[10px] text-slate-500 uppercase tracking-wider mb-1">
-									{t("export.frames")}
+									{etaLabel ? t("export.timeRemaining", { time: etaLabel }) : t("export.frames")}
 								</div>
 								<div className="text-slate-200 font-medium text-sm">
 									{progress.currentFrame} / {progress.totalFrames}

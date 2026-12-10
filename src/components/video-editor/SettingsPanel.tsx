@@ -45,7 +45,13 @@ import { useScopedT } from "@/contexts/I18nContext";
 import { getAssetPath } from "@/lib/assetPath";
 import { WEBCAM_LAYOUT_PRESETS } from "@/lib/compositeLayout";
 import { CURSOR_THEMES, DEFAULT_CURSOR_THEME_ID } from "@/lib/cursor/cursorThemes";
-import type { ExportFormat, ExportQuality, GifFrameRate, GifSizePreset } from "@/lib/exporter";
+import type {
+	EncoderPreference,
+	ExportFormat,
+	ExportQuality,
+	GifFrameRate,
+	GifSizePreset,
+} from "@/lib/exporter";
 import {
 	calculateEffectiveSourceDimensions,
 	GIF_FRAME_RATES,
@@ -284,6 +290,8 @@ interface SettingsPanelProps {
 	videoElement?: HTMLVideoElement | null;
 	exportQuality?: ExportQuality;
 	onExportQualityChange?: (quality: ExportQuality) => void;
+	exportEncoderPreference?: EncoderPreference;
+	onExportEncoderPreferenceChange?: (preference: EncoderPreference) => void;
 	// Export format settings
 	exportFormat?: ExportFormat;
 	onExportFormatChange?: (format: ExportFormat) => void;
@@ -425,6 +433,8 @@ export function SettingsPanel({
 	videoElement,
 	exportQuality = DEFAULT_EXPORT_SETTINGS.quality,
 	onExportQualityChange,
+	exportEncoderPreference = "auto",
+	onExportEncoderPreferenceChange,
 	exportFormat = DEFAULT_EXPORT_SETTINGS.format,
 	onExportFormatChange,
 	gifFrameRate = DEFAULT_GIF_SETTINGS.frameRate,
@@ -2011,6 +2021,19 @@ export function SettingsPanel({
 								{t("exportFormat.mp4")}
 							</button>
 							<button
+								data-testid={getTestId("webm-format-button")}
+								onClick={() => onExportFormatChange?.("webm")}
+								className={cn(
+									"flex-1 flex items-center justify-center gap-1.5 py-2 rounded-lg border transition-all text-xs font-medium",
+									exportFormat === "webm"
+										? "bg-[#34B27B]/10 border-[#34B27B]/50 text-white"
+										: "bg-white/5 border-white/10 text-slate-400 hover:bg-white/10 hover:text-slate-200",
+								)}
+							>
+								<Film className="w-3.5 h-3.5" />
+								{t("exportFormat.webm")}
+							</button>
+							<button
 								data-testid={getTestId("gif-format-button")}
 								onClick={() => onExportFormatChange?.("gif")}
 								className={cn(
@@ -2025,7 +2048,7 @@ export function SettingsPanel({
 							</button>
 						</div>
 
-						{exportFormat === "mp4" && (
+						{exportFormat !== "gif" && (
 							<div className="mb-3 space-y-1.5">
 								{sourceDimensions && (
 									<div className="flex items-center justify-between px-0.5 text-[10px] leading-none text-slate-500">
@@ -2101,6 +2124,31 @@ export function SettingsPanel({
 											</span>
 										)}
 									</button>
+								</div>
+								<div className="flex items-center justify-between px-0.5 text-[10px] leading-none text-slate-500">
+									<span>{t("exportEncoder.title")}</span>
+								</div>
+								<div className="bg-white/5 border border-white/5 p-0.5 w-full grid grid-cols-3 h-7 rounded-lg">
+									{(
+										[
+											["auto", t("exportEncoder.auto")],
+											["hardware", t("exportEncoder.hardware")],
+											["software", t("exportEncoder.software")],
+										] as const
+									).map(([value, label]) => (
+										<button
+											key={value}
+											onClick={() => onExportEncoderPreferenceChange?.(value)}
+											className={cn(
+												"rounded-md transition-all text-[10px] font-medium",
+												exportEncoderPreference === value
+													? "bg-white text-black"
+													: "text-slate-400 hover:text-slate-200",
+											)}
+										>
+											{label}
+										</button>
+									))}
 								</div>
 							</div>
 						)}
