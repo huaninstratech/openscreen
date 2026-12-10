@@ -144,6 +144,8 @@
 		"size": "Boyut",
 		"customFonts": "Özel Yazı Tipleri",
 		"textColor": "Metin Rengi",
+		"textOutline": "Text outline",
+		"textOutlineColor": "Outline color",
 		"background": "Arka Plan",
 		"none": "Yok",
 		"color": "Renk",

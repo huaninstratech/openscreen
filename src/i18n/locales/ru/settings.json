@@ -142,6 +142,8 @@
 		"size": "Размер",
 		"customFonts": "Пользовательские шрифты",
 		"textColor": "Цвет текста",
+		"textOutline": "Text outline",
+		"textOutlineColor": "Outline color",
 		"background": "Фон",
 		"none": "Нет",
 		"color": "Цвет",

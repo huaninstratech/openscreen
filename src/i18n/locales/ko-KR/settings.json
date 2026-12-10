@@ -142,6 +142,8 @@
 		"size": "크기",
 		"customFonts": "커스텀 폰트",
 		"textColor": "텍스트 색상",
+		"textOutline": "Text outline",
+		"textOutlineColor": "Outline color",
 		"background": "배경",
 		"none": "없음",
 		"color": "색상",

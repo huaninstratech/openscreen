@@ -144,6 +144,8 @@
 		"size": "大小",
 		"customFonts": "自定义字体",
 		"textColor": "文本颜色",
+		"textOutline": "Text outline",
+		"textOutlineColor": "Outline color",
 		"background": "背景",
 		"none": "无",
 		"color": "颜色",

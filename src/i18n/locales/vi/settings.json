@@ -144,6 +144,8 @@
 		"size": "Kích thước",
 		"customFonts": "Phông chữ tùy chỉnh",
 		"textColor": "Màu văn bản",
+		"textOutline": "Text outline",
+		"textOutlineColor": "Outline color",
 		"background": "Nền",
 		"none": "Không có",
 		"color": "Màu sắc",

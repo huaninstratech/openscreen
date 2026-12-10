@@ -1,6 +1,7 @@
 import { type CSSProperties, type PointerEvent, useEffect, useRef, useState } from "react";
 import { Rnd } from "react-rnd";
 import { getTextAnimationState } from "@/lib/annotationTextAnimation";
+import { resolveTextStroke } from "@/lib/annotationTextStyle";
 import {
 	getBlurOverlayColor,
 	getMosaicGridOverlayColor,
@@ -288,6 +289,7 @@ export function AnnotationOverlay({
 		switch (annotation.type) {
 			case "text": {
 				const animationState = getTextAnimationState(annotation, currentTimeMs);
+				const textStroke = resolveTextStroke(annotation.style);
 				const typewriterClip =
 					animationState.revealProgress < 1
 						? `inset(0 ${100 - animationState.revealProgress * 100}% 0 0)`
@@ -315,6 +317,13 @@ export function AnnotationOverlay({
 								fontStyle: annotation.style.fontStyle,
 								textDecoration: annotation.style.textDecoration,
 								textAlign: annotation.style.textAlign,
+								...(textStroke
+									? {
+											WebkitTextStroke: `${textStroke.width}px ${textStroke.color}`,
+											// Keeps the fill on top so the outline only shows outside the glyphs.
+											paintOrder: "stroke fill",
+										}
+									: {}),
 								opacity: animationState.opacity,
 								transform: `translate(${animationState.translateX}px, ${animationState.translateY}px) scale(${animationState.scale})`,
 								transformOrigin: "center",

@@ -495,6 +495,67 @@ export function AnnotationSettingsPanel({
 								</div>
 							</div>
 						</div>
+
+						{/* Text Outline */}
+						<div className="space-y-2">
+							<div className="flex items-center justify-between">
+								<label className="text-xs font-medium text-slate-200">
+									{t("annotation.textOutline")}
+								</label>
+								<span className="text-[10px] text-slate-400 tabular-nums">
+									{(annotation.style.textStrokeWidth ?? 0).toFixed(1)}px
+								</span>
+							</div>
+							<Slider
+								value={[annotation.style.textStrokeWidth ?? 0]}
+								min={0}
+								max={8}
+								step={0.5}
+								onValueChange={([value]) => onStyleChange({ textStrokeWidth: value })}
+							/>
+							{(annotation.style.textStrokeWidth ?? 0) > 0 && (
+								<div>
+									<label className="text-xs font-medium text-slate-200 mb-2 block">
+										{t("annotation.textOutlineColor")}
+									</label>
+									<Popover>
+										<PopoverTrigger asChild>
+											<Button
+												variant="outline"
+												className="w-full h-9 justify-start gap-2 bg-white/5 border-white/10 hover:bg-white/10 px-2"
+											>
+												<div
+													className="w-4 h-4 rounded-full border border-white/20"
+													style={{
+														backgroundColor: annotation.style.textStrokeColor || "#000000",
+													}}
+												/>
+												<span className="text-xs text-slate-300 truncate flex-1 text-left">
+													{annotation.style.textStrokeColor || "#000000"}
+												</span>
+												<ChevronDown className="h-3 w-3 opacity-50" />
+											</Button>
+										</PopoverTrigger>
+										<PopoverContent
+											side="top"
+											className="w-[260px] p-3 bg-[#1a1a1c] border border-white/10 rounded-xl shadow-xl"
+										>
+											<ColorPicker
+												selectedColor={annotation.style.textStrokeColor || "#000000"}
+												colorPalette={colorPalette}
+												translations={{
+													colorWheel: t("annotation.colorWheel"),
+													colorPalette: t("annotation.colorPalette"),
+												}}
+												onUpdateColor={(color) => {
+													onStyleChange({ textStrokeColor: color });
+												}}
+											/>
+										</PopoverContent>
+									</Popover>
+								</div>
+							)}
+						</div>
 					</TabsContent>
 
 					{/* Image Upload */}

@@ -1,5 +1,6 @@
 import { type AnnotationRegion, type ArrowDirection } from "@/components/video-editor/types";
 import { getTextAnimationState } from "@/lib/annotationTextAnimation";
+import { resolveTextStroke } from "@/lib/annotationTextStyle";
 import {
 	applyMosaicToImageData,
 	getBlurOverlayColor,
@@ -369,6 +370,17 @@ function renderText(
 		}
 
 		ctx.fillStyle = style.color;
+
+		// Outline first so the fill stays crisp on top of the inner half of the stroke.
+		const textStroke = resolveTextStroke(style, scaleFactor);
+		if (textStroke) {
+			ctx.strokeStyle = textStroke.color;
+			ctx.lineWidth = textStroke.width;
+			ctx.lineJoin = "round";
+			ctx.miterLimit = 2;
+			ctx.strokeText(visibleLine, startX, currentY);
+		}
+
 		ctx.fillText(visibleLine, startX, currentY);
 
 		if (style.textDecoration === "underline") {

@@ -141,6 +141,8 @@
 		"size": "Dimensione",
 		"customFonts": "Caratteri personalizzati",
 		"textColor": "Colore testo",
+		"textOutline": "Text outline",
+		"textOutlineColor": "Outline color",
 		"background": "Sfondo",
 		"none": "Nessuno",
 		"color": "Colore",

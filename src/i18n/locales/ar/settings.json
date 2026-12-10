@@ -144,6 +144,8 @@
 		"size": "الحجم",
 		"customFonts": "خطوط مخصصة",
 		"textColor": "لون النص",
+		"textOutline": "Text outline",
+		"textOutlineColor": "Outline color",
 		"background": "الخلفية",
 		"none": "بدون",
 		"color": "لون",

@@ -143,6 +143,8 @@
 		"size": "Size",
 		"customFonts": "Custom Fonts",
 		"textColor": "Text Color",
+		"textOutline": "Text outline",
+		"textOutlineColor": "Outline color",
 		"background": "Background",
 		"none": "None",
 		"color": "Color",

@@ -142,6 +142,8 @@
 		"size": "Taille",
 		"customFonts": "Polices personnalisées",
 		"textColor": "Couleur du texte",
+		"textOutline": "Text outline",
+		"textOutlineColor": "Outline color",
 		"background": "Arrière-plan",
 		"none": "Aucun",
 		"color": "Couleur",

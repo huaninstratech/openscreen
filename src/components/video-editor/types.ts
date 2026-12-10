@@ -282,6 +282,9 @@ export interface AnnotationTextStyle {
 	textDecoration: "none" | "underline";
 	textAlign: "left" | "center" | "right";
 	textAnimation?: AnnotationTextAnimation;
+	/** Outline around glyphs, in pixels at 100% scale. 0 disables it. */
+	textStrokeWidth?: number;
+	textStrokeColor?: string;
 }
 
 export interface AnnotationRegion {
@@ -322,6 +325,8 @@ export const DEFAULT_ANNOTATION_STYLE: AnnotationTextStyle = {
 	textDecoration: "none",
 	textAlign: "center",
 	textAnimation: "none",
+	textStrokeWidth: 0,
+	textStrokeColor: "#000000",
 };
 
 export const DEFAULT_FIGURE_DATA: FigureData = {

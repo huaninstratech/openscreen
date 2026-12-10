@@ -138,6 +138,8 @@
 		"size": "Tamanho",
 		"customFonts": "Fontes Personalizadas",
 		"textColor": "Cor do Texto",
+		"textOutline": "Text outline",
+		"textOutlineColor": "Outline color",
 		"background": "Fundo",
 		"none": "Nenhum",
 		"color": "Cor",

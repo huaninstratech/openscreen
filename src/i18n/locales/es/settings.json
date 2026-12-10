@@ -142,6 +142,8 @@
 		"size": "Tamaño",
 		"customFonts": "Fuentes personalizadas",
 		"textColor": "Color de texto",
+		"textOutline": "Text outline",
+		"textOutlineColor": "Outline color",
 		"background": "Fondo",
 		"none": "Ninguno",
 		"color": "Color",
