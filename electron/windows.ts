@@ -941,6 +941,66 @@ export function createCountdownOverlayWindow(): BrowserWindow {
 }
 
 /**
+ * The thin frame drawn around the recorded display while a take runs, with a live
+ * "REC mm:ss" chip. It answers "am I recording?" for takes the user did not start from
+ * the HUD themselves -- an MCP client's take above all.
+ *
+ * Click-through and content-protected, like the HUD: it sits over the whole screen, so
+ * it must neither eat clicks nor end up in the recording. Only created on Windows:
+ * macOS' ScreenCaptureKit ignores `sharingType` (the HUD is excluded by window id at
+ * pick time instead, which a window created after the pick cannot join), and Linux has
+ * no content protection at all -- the frame would be recorded there.
+ */
+export function createRecordingFrameWindow(display: Electron.Display): BrowserWindow {
+	const { bounds } = display;
+
+	const win = new BrowserWindow({
+		x: bounds.x,
+		y: bounds.y,
+		width: bounds.width,
+		height: bounds.height,
+		frame: false,
+		resizable: false,
+		movable: false,
+		minimizable: false,
+		maximizable: false,
+		fullscreenable: false,
+		alwaysOnTop: true,
+		skipTaskbar: true,
+		focusable: false,
+		transparent: true,
+		backgroundColor: "#00000000",
+		hasShadow: false,
+		show: false,
+		webPreferences: {
+			preload: path.join(__dirname, "preload.mjs"),
+			additionalArguments: [ASSET_BASE_URL_ARG],
+			nodeIntegration: false,
+			contextIsolation: true,
+			backgroundThrottling: false,
+		},
+	});
+
+	win.setIgnoreMouseEvents(true);
+	win.setAlwaysOnTop(true, "screen-saver");
+
+	followAcrossSpaces(win);
+	keepAlwaysOnTop(win);
+	applyContentProtection(win, "recording frame", { clickThrough: true });
+
+	if (VITE_DEV_SERVER_URL) {
+		win.loadURL(VITE_DEV_SERVER_URL + "?windowType=recording-frame");
+	} else {
+		win.loadFile(path.join(RENDERER_DIST, "index.html"), {
+			query: { windowType: "recording-frame" },
+		});
+	}
+
+	markSheetless(win);
+	return win;
+}
+
+/**
  * The macOS permissions window: first run, the app menu, and wherever a missing permission
  * would otherwise stop a recording. An ordinary opaque window on purpose -- it has to sit
  * beside System Settings and macOS' own prompts, not float above them like the HUD.

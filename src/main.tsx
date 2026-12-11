@@ -21,7 +21,9 @@ if (
 	showNotes ||
 	windowType === "hud-overlay" ||
 	windowType === "source-selector" ||
-	windowType === "countdown-overlay"
+	windowType === "countdown-overlay" ||
+	// Full-display overlay: an opaque body here blacked out the whole screen while recording.
+	windowType === "recording-frame"
 ) {
 	document.body.style.background = "transparent";
 	document.documentElement.style.background = "transparent";

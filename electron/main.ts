@@ -8,10 +8,12 @@ import {
 	Menu,
 	nativeImage,
 	net,
+	screen,
 	session,
 	shell,
 	Tray,
 } from "electron";
+import { formatRecordingElapsed } from "../src/lib/recordingElapsed";
 import { ShortcutBinding } from "../src/lib/shortcuts";
 import {
 	type AboutFacts,
@@ -88,6 +90,7 @@ import {
 	createEditorWindow,
 	createHudOverlayWindow,
 	createNotesWindow,
+	createRecordingFrameWindow,
 	createSourceSelectorWindow,
 	getCameraPreviewWindow,
 } from "./windows";
@@ -202,6 +205,15 @@ let countdownOverlayWindow: BrowserWindow | null = null;
 let notesWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let selectedSourceName = "";
+/**
+ * Wall-clock start of the running take and the 1 s ticker that keeps the tray's
+ * elapsed counter fresh. Driven by the same `onRecordingStateChange` the MCP
+ * recorder goes through, so a take started by a client counts like a manual one.
+ */
+let recordingStartedAt = 0;
+let recordingElapsedTicker: ReturnType<typeof setInterval> | null = null;
+/** The rim drawn around the recorded display while a take runs (Windows only). */
+let recordingFrameWindow: BrowserWindow | null = null;
 const isMac = process.platform === "darwin";
 const trayIconSize = isMac ? 16 : 24;
 
@@ -1014,14 +1026,71 @@ async function checkForUpdates(onVerdict?: () => void) {
 	}
 }
 
+/** The tray status line: "Recording: source · mm:ss" while a take runs. */
+function recordingTrayToolTip(): string {
+	const status =
+		mainT("common", "actions.recordingStatus", {
+			source: selectedSourceName,
+		}) || `Recording: ${selectedSourceName}`;
+	if (recordingStartedAt <= 0) return status;
+	return `${status} · ${formatRecordingElapsed((Date.now() - recordingStartedAt) / 1000)}`;
+}
+
+/**
+ * Starts counting a take. Only the tooltip is refreshed every second: rebuilding the
+ * tray menu each tick would close it under the user's pointer on Windows.
+ */
+function startRecordingElapsedTicker() {
+	if (recordingElapsedTicker) return;
+	recordingStartedAt = Date.now();
+	recordingElapsedTicker = setInterval(() => {
+		if (tray && !tray.isDestroyed()) tray.setToolTip(recordingTrayToolTip());
+	}, 1000);
+	recordingElapsedTicker.unref?.();
+}
+
+function stopRecordingElapsedTicker() {
+	if (recordingElapsedTicker) {
+		clearInterval(recordingElapsedTicker);
+		recordingElapsedTicker = null;
+	}
+	recordingStartedAt = 0;
+}
+
+/**
+ * Shows or removes the 2 px rim around the recorded display. Driven by the same
+ * recording state as the tray counter, so an MCP client's take gets it too.
+ * Windows only: see `createRecordingFrameWindow` for the macOS/Linux reasons.
+ */
+function syncRecordingFrameWindow(recording: boolean) {
+	if (process.platform !== "win32") return;
+
+	if (!recording) {
+		if (recordingFrameWindow && !recordingFrameWindow.isDestroyed()) {
+			recordingFrameWindow.destroy();
+		}
+		recordingFrameWindow = null;
+		return;
+	}
+
+	if (!recordingFrameWindow || recordingFrameWindow.isDestroyed()) {
+		// The display the user is working on: the HUD's, which is where they started
+		// the take from, or the primary one when no window knows.
+		const reference = mainWindow && !mainWindow.isDestroyed() ? mainWindow.getBounds() : undefined;
+		const display = reference ? screen.getDisplayMatching(reference) : screen.getPrimaryDisplay();
+		recordingFrameWindow = createRecordingFrameWindow(display);
+		recordingFrameWindow.on("closed", () => {
+			recordingFrameWindow = null;
+		});
+	}
+
+	recordingFrameWindow.showInactive();
+}
+
 function updateTrayMenu(recording: boolean = false) {
 	if (!tray) return;
 	const trayIcon = recording ? recordingTrayIcon : defaultTrayIcon;
-	const trayToolTip = recording
-		? mainT("common", "actions.recordingStatus", {
-				source: selectedSourceName,
-			}) || `Recording: ${selectedSourceName}`
-		: PRODUCT_NAME;
+	const trayToolTip = recording ? recordingTrayToolTip() : PRODUCT_NAME;
 	const menuTemplate = recording
 		? [
 				{
@@ -1569,6 +1638,10 @@ appReady?.then(async () => {
 			selectedSourceName = sourceName;
 			recordingStartPending = recording && preparing;
 			isRecording = recording && !preparing;
+			// The counter starts with the take itself, not with the countdown.
+			if (isRecording) startRecordingElapsedTicker();
+			else stopRecordingElapsedTicker();
+			syncRecordingFrameWindow(isRecording);
 			setDisplaySleepBlocked(recording);
 			if (!tray) createTray();
 			updateTrayMenu(isRecording);
