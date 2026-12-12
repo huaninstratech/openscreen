@@ -119,6 +119,12 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # The compositor addon is built from Rust; the hosted runner has no toolchain.
+      - name: Install Rust toolchain
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
       - name: Build macOS dmg (unsigned, x64 + arm64)
         run: npm run build:mac -- --publish never
 
