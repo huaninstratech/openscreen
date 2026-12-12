@@ -104,6 +104,7 @@ import {
 	prewarmScreenshotWindow,
 } from "./windows";
 import { isWindowsUpdatePending } from "./windows-update";
+import { ensureWindowsAutoStart, shouldStartInTray } from "./windowsStartup";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -1842,7 +1843,15 @@ appReady?.then(async () => {
 		return;
 	}
 
-	createWindow();
+	// Windows auto-start: the login item is registered once (packaged builds only),
+	// and its `--start-in-tray` flag means "come up quietly in the tray" instead of
+	// popping the recording bar at every login.
+	ensureWindowsAutoStart(app, process.platform, process.execPath);
+	if (shouldStartInTray(process.argv, process.platform)) {
+		console.info("[startup] launched in the tray by the Windows login item");
+	} else {
+		createWindow();
+	}
 	// Off unless the user turned it on in Settings → AI. Started here rather than
 	// in registerIpcHandlers so neither the headless CLI nor a bench run binds it.
 	void mcpController.startIfEnabled();

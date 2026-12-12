@@ -31,6 +31,9 @@ concurrency:
 jobs:
   prerelease:
     name: Cut pre-release
+    # Releases are cut from main only: a dispatch from a side branch would tag
+    # code that never went through main's checks.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment: release
     steps:
