@@ -44,6 +44,7 @@ import {
 	HudNotice,
 	HudRecordButton,
 	HudRecordingControls,
+	HudScreenshotButton,
 	HudSettingsButton,
 	HudSourceButton,
 	HudStudioButton,
@@ -102,6 +103,7 @@ export function LaunchWindow({ isCompactHud = false }: { isCompactHud?: boolean 
 	const tCommon = useScopedT("common");
 	// The microphone check's toast is worded where the camera check's is: in `editor`.
 	const tEditor = useScopedT("editor");
+	const ts = useScopedT("screenshot");
 	const updateBadge = useUpdateBadge();
 	const applyUpdate = useCallback(() => {
 		void window.electronAPI?.applyUpdate?.().catch(() => {
@@ -1515,6 +1517,15 @@ export function LaunchWindow({ isCompactHud = false }: { isCompactHud?: boolean 
 								onClick={toggleCursorMode}
 							/>
 						)}
+
+						<HudScreenshotButton
+							locked={controlsLocked || recording || saving}
+							name={ts("region.title")}
+							tooltip={ts("region.title")}
+							onClick={() => {
+								window.electronAPI?.triggerScreenshotRegionShortcut?.();
+							}}
+						/>
 
 						<HudDivider vertical={isVertical} />
 
