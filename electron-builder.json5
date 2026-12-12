@@ -38,7 +38,7 @@
   "publish": [
     {
       "provider": "github",
-      "owner": "getopenscreen",
+      "owner": "huaninstratech",
       "repo": "openscreen"
     }
   ],
